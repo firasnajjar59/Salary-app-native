@@ -3,12 +3,20 @@ apply plugin: 'com.android.application'
 android {
     namespace "com.firasnajjar.salaryapp"
     compileSdk rootProject.ext.compileSdkVersion
+    def ciVersionCode = (System.getenv("ANDROID_VERSION_CODE") ?: "117").toInteger()
+    def ciVersionName = System.getenv("ANDROID_VERSION_NAME") ?: "2.4.2"
+    def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+    def ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    def ksAlias = System.getenv("ANDROID_KEY_ALIAS")
+    def ksKeyPass = System.getenv("ANDROID_KEY_PASSWORD")
+    def hasReleaseSigning = ksPath && file(ksPath).exists() && ksPass && ksAlias && ksKeyPass
+
     defaultConfig {
         applicationId "com.firasnajjar.salaryapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 116
-        versionName "2.4.1"
+        versionCode ciVersionCode
+        versionName ciVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +24,25 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+                v1SigningEnabled true
+                v2SigningEnabled true
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

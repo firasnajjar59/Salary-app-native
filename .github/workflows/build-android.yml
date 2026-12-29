@@ -47,33 +47,80 @@ jobs:
           node scripts/sync-web.mjs ./salary-app-web
           npx cap sync android
 
-      - name: Build Android APK (Debug installable)
+      - name: Compute Android build version
+        id: ver
+        run: |
+          VER_NAME=$(node -e "const v=require('./salary-app-web/version.json'); console.log(v.displayVersion || v.version || '2.4.2')")
+          VER_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Building Mahberet Android v${VER_NAME} (versionCode ${VER_CODE})"
+
+      - name: Decode release signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing"
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/mahberet-release.keystore"
+
+      - name: Build signed Android Release APK
         working-directory: android
+        env:
+          ANDROID_VERSION_CODE: ${{ steps.ver.outputs.version_code }}
+          ANDROID_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/mahberet-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare APK artifact
+      - name: Prepare APK and update manifest
+        env:
+          VER_CODE: ${{ steps.ver.outputs.version_code }}
+          VER_NAME: ${{ steps.ver.outputs.version_name }}
+          BUILD_NUM: ${{ github.run_number }}
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/Mahberet-Android.apk
-          ls -lh dist/Mahberet-Android.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Mahberet-Android.apk
+          node -e "
+            const fs = require('fs');
+            const manifest = {
+              versionCode: Number(process.env.VER_CODE),
+              versionName: process.env.VER_NAME,
+              buildNumber: Number(process.env.BUILD_NUM),
+              updatedAt: new Date().toISOString(),
+              apkUrl: 'https://github.com/firasnajjar59/Salary-app-native/releases/download/latest-android/Mahberet-Android.apk',
+              notes: 'גרסה חתומה קבועה — העדכון שומר את כל המשמרות והנתונים.'
+            };
+            fs.writeFileSync('dist/android-release.json', JSON.stringify(manifest, null, 2) + '\n');
+          "
+          ls -lh dist/
+          cat dist/android-release.json
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Mahberet-Android-APK
-          path: dist/Mahberet-Android.apk
+          path: |
+            dist/Mahberet-Android.apk
+            dist/android-release.json
 
       - name: Publish latest APK release
         env:
           GH_TOKEN: ${{ github.token }}
+          VER_NAME: ${{ steps.ver.outputs.version_name }}
+          VER_CODE: ${{ steps.ver.outputs.version_code }}
         run: |
           TAG="latest-android"
-          VER=$(node -e "const v=require('./salary-app-web/version.json'); console.log(v.displayVersion || v.version || '2.4.1')")
+          NOTES="גרסת אנדרואיד Native חתומה (v${VER_NAME}, build ${VER_CODE}, ענף: ${{ inputs.web_ref || 'main' }}). העדכונים מעתה נשמרים על גבי האפליקציה בלי מחיקת נתונים!"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Mahberet-Android.apk --clobber
-            gh release edit "$TAG" --title "מחברת לאנדרואיד (v${VER})" --notes "גרסת אנדרואיד Native אוטומטית מתוך Salary-app (ענף: ${{ inputs.web_ref || 'main' }}). כוללת ווידג׳ט משמרת חי, התראת סיבוב נעולה עם טיימר, תזכורות אופליין ורטט עדין."
+            gh release upload "$TAG" dist/Mahberet-Android.apk dist/android-release.json --clobber
+            gh release edit "$TAG" --title "מחברת לאנדרואיד (v${VER_NAME})" --notes "$NOTES"
           else
-            gh release create "$TAG" dist/Mahberet-Android.apk --title "מחברת לאנדרואיד (v${VER})" --notes "גרסת אנדרואיד Native אוטומטית מתוך Salary-app (ענף: ${{ inputs.web_ref || 'main' }}). כוללת ווידג׳ט משמרת חי, התראת סיבוב נעולה עם טיימר, תזכורות אופליין ורטט עדין."
+            gh release create "$TAG" dist/Mahberet-Android.apk dist/android-release.json --title "מחברת לאנדרואיד (v${VER_NAME})" --notes "$NOTES"
           fi

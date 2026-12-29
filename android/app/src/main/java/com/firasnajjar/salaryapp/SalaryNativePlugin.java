@@ -1,14 +1,22 @@
 package com.firasnajjar.salaryapp;
 
 import android.Manifest;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
+import android.provider.MediaStore;
+import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.webkit.WebResourceRequest;
@@ -19,6 +27,7 @@ import androidx.annotation.NonNull;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.fragment.app.FragmentActivity;
 
 import com.getcapacitor.JSArray;
@@ -33,6 +42,15 @@ import com.getcapacitor.annotation.PermissionCallback;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executor;
 
 @CapacitorPlugin(
@@ -312,5 +330,287 @@ public class SalaryNativePlugin extends Plugin {
             ret.put("tripId", pending.optString("tripId", ""));
         }
         call.resolve(ret);
+    }
+
+    private long getLocalVersionCode(Context ctx) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return pi.getLongVersionCode();
+            }
+            return pi.versionCode;
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private String getLocalVersionName(Context ctx) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private HttpURLConnection openConnectionFollowRedirects(String rawUrl) throws Exception {
+        String current = rawUrl;
+        for (int i = 0; i < 6; i++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.setRequestProperty("User-Agent", "Mahberet-Android-Updater");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM
+                || code == HttpURLConnection.HTTP_MOVED_TEMP
+                || code == HttpURLConnection.HTTP_SEE_OTHER
+                || code == 307
+                || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new Exception("Too many redirects");
+    }
+
+    @PluginMethod
+    public void getAppVersion(PluginCall call) {
+        Context ctx = getContext();
+        JSObject ret = new JSObject();
+        ret.put("versionCode", getLocalVersionCode(ctx));
+        ret.put("versionName", getLocalVersionName(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void checkForUpdate(PluginCall call) {
+        Context ctx = getContext();
+        String baseUrl = call.getString(
+            "manifestUrl",
+            "https://github.com/firasnajjar59/Salary-app-native/releases/download/latest-android/android-release.json"
+        );
+        long localCode = getLocalVersionCode(ctx);
+        String localName = getLocalVersionName(ctx);
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String sep = baseUrl.contains("?") ? "&" : "?";
+                conn = openConnectionFollowRedirects(baseUrl + sep + "t=" + System.currentTimeMillis());
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    JSObject ret = new JSObject();
+                    ret.put("hasUpdate", false);
+                    ret.put("localVersionCode", localCode);
+                    ret.put("localVersionName", localName);
+                    ret.put("error", "HTTP " + code);
+                    call.resolve(ret);
+                    return;
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (InputStream in = new BufferedInputStream(conn.getInputStream())) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                }
+                String body = new String(out.toByteArray(), StandardCharsets.UTF_8);
+                JSONObject json = new JSONObject(body);
+                long remoteCode = json.optLong("versionCode", 0L);
+                String remoteName = json.optString("versionName", "");
+                String apkUrl = json.optString(
+                    "apkUrl",
+                    "https://github.com/firasnajjar59/Salary-app-native/releases/download/latest-android/Mahberet-Android.apk"
+                );
+                String notes = json.optString("notes", "");
+                String updatedAt = json.optString("updatedAt", "");
+
+                JSObject ret = new JSObject();
+                ret.put("hasUpdate", remoteCode > localCode);
+                ret.put("localVersionCode", localCode);
+                ret.put("localVersionName", localName);
+                ret.put("remoteVersionCode", remoteCode);
+                ret.put("remoteVersionName", remoteName);
+                ret.put("apkUrl", apkUrl);
+                ret.put("notes", notes);
+                ret.put("updatedAt", updatedAt);
+                call.resolve(ret);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("hasUpdate", false);
+                ret.put("localVersionCode", localCode);
+                ret.put("localVersionName", localName);
+                ret.put("error", e.getMessage() != null ? e.getMessage() : "network_error");
+                call.resolve(ret);
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void downloadAndInstallApk(PluginCall call) {
+        Context ctx = getContext();
+        String apkUrl = call.getString(
+            "url",
+            "https://github.com/firasnajjar59/Salary-app-native/releases/download/latest-android/Mahberet-Android.apk"
+        );
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.getPackageManager().canRequestPackageInstalls()) {
+            try {
+                Intent settingsIntent = new Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + ctx.getPackageName())
+                );
+                settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(settingsIntent);
+            } catch (Exception ignored) {}
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("needsInstallPermission", true);
+            call.resolve(ret);
+            return;
+        }
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                File dir = new File(ctx.getCacheDir(), "updates");
+                if (!dir.exists()) dir.mkdirs();
+                File apkFile = new File(dir, "Mahberet-Android.apk");
+                if (apkFile.exists()) apkFile.delete();
+
+                String sep = apkUrl.contains("?") ? "&" : "?";
+                conn = openConnectionFollowRedirects(apkUrl + sep + "t=" + System.currentTimeMillis());
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    throw new Exception("HTTP " + code);
+                }
+                long total = conn.getContentLengthLong();
+                long downloaded = 0L;
+                int lastPct = -1;
+
+                try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                     FileOutputStream fos = new FileOutputStream(apkFile)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        fos.write(buf, 0, n);
+                        downloaded += n;
+                        int pct = total > 0 ? (int) Math.min(100L, (downloaded * 100L) / total) : -1;
+                        if (pct >= 0 && pct - lastPct >= 2) {
+                            lastPct = pct;
+                            JSObject prog = new JSObject();
+                            prog.put("percent", pct);
+                            prog.put("downloaded", downloaded);
+                            prog.put("total", total);
+                            notifyListeners("apkDownloadProgress", prog);
+                        }
+                    }
+                    fos.flush();
+                }
+
+                if (apkFile.length() < 100_000L) {
+                    throw new Exception("Downloaded APK is too small");
+                }
+
+                JSObject doneProg = new JSObject();
+                doneProg.put("percent", 100);
+                doneProg.put("downloaded", apkFile.length());
+                doneProg.put("total", apkFile.length());
+                notifyListeners("apkDownloadProgress", doneProg);
+
+                Uri apkUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", apkFile);
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(installIntent);
+
+                JSObject ret = new JSObject();
+                ret.put("started", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("started", false);
+                ret.put("error", e.getMessage() != null ? e.getMessage() : "download_failed");
+                call.resolve(ret);
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void saveAndShareFile(PluginCall call) {
+        Context ctx = getContext();
+        String rawName = call.getString("filename", "salary-app-backup.json");
+        String content = call.getString("content", "");
+        String mimeType = call.getString("mimeType", "application/json");
+        boolean share = Boolean.TRUE.equals(call.getBoolean("share", true));
+        boolean saveToDownloads = Boolean.TRUE.equals(call.getBoolean("saveToDownloads", true));
+        if (content == null || content.isEmpty()) {
+            call.reject("Missing file content");
+            return;
+        }
+        String safeName = rawName != null
+            ? rawName.replaceAll("[^a-zA-Z0-9._\\-\\u0590-\\u05FF]", "_")
+            : "export.txt";
+        if (safeName.isEmpty()) safeName = "export.txt";
+
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        boolean savedDownloads = false;
+
+        if (saveToDownloads && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Downloads.MIME_TYPE, mimeType != null ? mimeType : "application/octet-stream");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri itemUri = ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (itemUri != null) {
+                    try (OutputStream os = ctx.getContentResolver().openOutputStream(itemUri)) {
+                        if (os != null) {
+                            os.write(bytes);
+                            os.flush();
+                            savedDownloads = true;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        try {
+            File dir = new File(ctx.getCacheDir(), "exports");
+            if (!dir.exists()) dir.mkdirs();
+            File outFile = new File(dir, safeName);
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                fos.write(bytes);
+                fos.flush();
+            }
+
+            if (share && getActivity() != null) {
+                Uri fileUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outFile);
+                Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                sendIntent.setType(mimeType != null ? mimeType : "*/*");
+                sendIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
+                sendIntent.putExtra(Intent.EXTRA_SUBJECT, safeName);
+                sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(sendIntent, "שמירה / שיתוף קובץ");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(chooser);
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("savedToDownloads", savedDownloads);
+            ret.put("filename", safeName);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Save/share failed: " + e.getMessage());
+        }
     }
 }

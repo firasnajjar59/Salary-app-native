@@ -18,6 +18,7 @@ import java.io.InputStream;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        SalaryNativePlugin.verifyOrRollbackOtaBeforeBoot(this);
         registerPlugin(SalaryNativePlugin.class);
         super.onCreate(savedInstanceState);
         handleIncomingOAuthIntent(getIntent());

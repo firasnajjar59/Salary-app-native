@@ -49,6 +49,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import android.content.SharedPreferences;
+import android.content.res.AssetManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
@@ -61,6 +62,9 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Executor;
 
 @CapacitorPlugin(
@@ -84,6 +88,21 @@ public class SalaryNativePlugin extends Plugin {
     private static final String GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
     private static final String GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
     private static final String PREFS_OAUTH = "salary_native_google_oauth";
+
+    private static final String OTA_BASE_URL = "https://firasnajjar59.github.io/Salary-app/";
+    private static final String PREFS_OTA = "salary_native_web_ota_v1";
+    private static final List<String> DEFAULT_OTA_FILES = Arrays.asList(
+        "version.json",
+        "index.html",
+        "manifest.json",
+        "privacy.html",
+        "css/app.css",
+        "js/app.js",
+        "js/native-bridge.js",
+        "js/roster-import.js",
+        "js/company-compare.js",
+        "js/push.js"
+    );
 
     private static final Object OAUTH_LOCK = new Object();
     private static volatile PluginCall pendingOAuthCall = null;
@@ -1022,5 +1041,327 @@ public class SalaryNativePlugin extends Plugin {
                 resolvePendingOAuth(ret);
             }
         });
+    }
+
+    // ==================== Native Web OTA (Live Web Update) ====================
+
+    private static SharedPreferences getOtaPrefs(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(PREFS_OTA, Context.MODE_PRIVATE);
+    }
+
+    private static void clearCapacitorServerPath(Context ctx) {
+        try {
+            ctx.getApplicationContext()
+                .getSharedPreferences(com.getcapacitor.plugin.WebView.WEBVIEW_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(com.getcapacitor.plugin.WebView.CAP_SERVER_PATH)
+                .apply();
+        } catch (Exception ignored) {}
+    }
+
+    private static void persistCapacitorServerPath(Context ctx, String dirPath) {
+        ctx.getApplicationContext()
+            .getSharedPreferences(com.getcapacitor.plugin.WebView.WEBVIEW_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(com.getcapacitor.plugin.WebView.CAP_SERVER_PATH, dirPath)
+            .apply();
+    }
+
+    public static void verifyOrRollbackOtaBeforeBoot(Context ctx) {
+        try {
+            SharedPreferences otaPrefs = getOtaPrefs(ctx);
+            SharedPreferences capPrefs = ctx.getApplicationContext()
+                .getSharedPreferences(com.getcapacitor.plugin.WebView.WEBVIEW_PREFS_NAME, Context.MODE_PRIVATE);
+            String serverPath = capPrefs.getString(com.getcapacitor.plugin.WebView.CAP_SERVER_PATH, null);
+            if (serverPath == null || serverPath.isEmpty()) return;
+
+            File dir = new File(serverPath);
+            File idx = new File(dir, "index.html");
+            if (!dir.exists() || !idx.exists() || idx.length() < 1000L) {
+                clearCapacitorServerPath(ctx);
+                otaPrefs.edit().putBoolean("ota_unconfirmed", false).putInt("ota_boot_attempts", 0).apply();
+                return;
+            }
+
+            if (otaPrefs.getBoolean("ota_unconfirmed", false)) {
+                int attempts = otaPrefs.getInt("ota_boot_attempts", 0);
+                if (attempts >= 1) {
+                    // Previous boot into this OTA failed to confirm — roll back safely to built-in APK assets
+                    clearCapacitorServerPath(ctx);
+                    otaPrefs.edit()
+                        .putBoolean("ota_unconfirmed", false)
+                        .putInt("ota_boot_attempts", 0)
+                        .remove("ota_version")
+                        .remove("ota_display_version")
+                        .apply();
+                } else {
+                    otaPrefs.edit().putInt("ota_boot_attempts", attempts + 1).apply();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static void deleteRecursive(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File c : children) deleteRecursive(c);
+            }
+        }
+        try { target.delete(); } catch (Exception ignored) {}
+    }
+
+    private static void copyAssetTree(AssetManager am, String assetPath, File destDir) throws Exception {
+        String[] entries = am.list(assetPath);
+        if (entries == null || entries.length == 0) {
+            // Leaf file
+            File parent = destDir.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (InputStream in = am.open(assetPath);
+                 FileOutputStream fos = new FileOutputStream(destDir)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                fos.flush();
+            }
+            return;
+        }
+        if (!destDir.exists()) destDir.mkdirs();
+        for (String name : entries) {
+            String childAsset = assetPath.isEmpty() ? name : (assetPath + "/" + name);
+            File childDest = new File(destDir, name);
+            copyAssetTree(am, childAsset, childDest);
+        }
+    }
+
+    private String readTextUrl(String rawUrl) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = openConnectionFollowRedirects(rawUrl);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = new BufferedInputStream(conn.getInputStream())) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private long downloadUrlToFile(String rawUrl, File destFile) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            File parent = destFile.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            conn = openConnectionFollowRedirects(rawUrl);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+            long total = 0L;
+            try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                 FileOutputStream fos = new FileOutputStream(destFile)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    fos.write(buf, 0, n);
+                    total += n;
+                }
+                fos.flush();
+            }
+            return total;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String sanitizeRelativePath(String raw) {
+        if (raw == null) return "";
+        String clean = raw.trim().replace('\\', '/');
+        while (clean.startsWith("./")) clean = clean.substring(2);
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        if (clean.isEmpty() || clean.contains("..")) return "";
+        return clean;
+    }
+
+    @PluginMethod
+    public void confirmWebOtaBoot(PluginCall call) {
+        getOtaPrefs(getContext()).edit()
+            .putBoolean("ota_unconfirmed", false)
+            .putInt("ota_boot_attempts", 0)
+            .apply();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void resetWebOta(PluginCall call) {
+        Context ctx = getContext();
+        clearCapacitorServerPath(ctx);
+        getOtaPrefs(ctx).edit()
+            .putBoolean("ota_unconfirmed", false)
+            .putInt("ota_boot_attempts", 0)
+            .remove("ota_version")
+            .remove("ota_display_version")
+            .apply();
+        deleteRecursive(new File(ctx.getFilesDir(), "ota"));
+        if (getBridge() != null) {
+            getBridge().setServerAssetPath(com.getcapacitor.Bridge.DEFAULT_WEB_ASSET_DIR);
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void checkWebOtaUpdate(PluginCall call) {
+        int currentWebVersion = call.getInt("currentWebVersion", 0);
+        String baseUrl = call.getString("baseUrl", OTA_BASE_URL);
+        if (baseUrl == null || baseUrl.isEmpty()) baseUrl = OTA_BASE_URL;
+        if (!baseUrl.endsWith("/")) baseUrl += "/";
+        final String resolvedBase = baseUrl;
+
+        new Thread(() -> {
+            try {
+                String body = readTextUrl(resolvedBase + "version.json?t=" + System.currentTimeMillis());
+                JSONObject json = new JSONObject(body);
+                int remoteVersion = json.optInt("version", 0);
+                String displayVersion = json.optString("displayVersion", String.valueOf(remoteVersion));
+                JSONArray filesArr = json.optJSONArray("otaFiles");
+
+                JSObject ret = new JSObject();
+                ret.put("hasUpdate", remoteVersion > currentWebVersion && remoteVersion > 0);
+                ret.put("localWebVersion", currentWebVersion);
+                ret.put("remoteWebVersion", remoteVersion);
+                ret.put("remoteDisplayVersion", displayVersion);
+                ret.put("baseUrl", resolvedBase);
+                if (filesArr != null) {
+                    ret.put("otaFiles", new JSArray(filesArr.toString()));
+                }
+                call.resolve(ret);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("hasUpdate", false);
+                ret.put("localWebVersion", currentWebVersion);
+                ret.put("error", e.getMessage() != null ? e.getMessage() : "network_error");
+                call.resolve(ret);
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void applyWebOtaUpdate(PluginCall call) {
+        Context ctx = getContext();
+        int targetVersion = call.getInt("remoteWebVersion", 0);
+        String displayVersion = call.getString("remoteDisplayVersion", String.valueOf(targetVersion));
+        String baseUrl = call.getString("baseUrl", OTA_BASE_URL);
+        if (baseUrl == null || baseUrl.isEmpty()) baseUrl = OTA_BASE_URL;
+        if (!baseUrl.endsWith("/")) baseUrl += "/";
+        final String resolvedBase = baseUrl;
+
+        List<String> files = new ArrayList<>();
+        JSArray reqFiles = call.getArray("otaFiles");
+        if (reqFiles != null && reqFiles.length() > 0) {
+            for (int i = 0; i < reqFiles.length(); i++) {
+                String rel = sanitizeRelativePath(reqFiles.optString(i, ""));
+                if (!rel.isEmpty() && !files.contains(rel)) files.add(rel);
+            }
+        }
+        if (files.isEmpty()) {
+            files.addAll(DEFAULT_OTA_FILES);
+        }
+
+        new Thread(() -> {
+            File otaRoot = new File(ctx.getFilesDir(), "ota");
+            File stagingDir = new File(otaRoot, "staging_" + System.currentTimeMillis());
+            try {
+                if (!otaRoot.exists()) otaRoot.mkdirs();
+
+                // 1. Seed staging directory with all built-in APK assets (vendor PDF.js, icons, dd.json, etc.)
+                JSObject initProg = new JSObject();
+                initProg.put("percent", 10);
+                initProg.put("stage", "prepare");
+                notifyListeners("otaDownloadProgress", initProg);
+                copyAssetTree(ctx.getAssets(), com.getcapacitor.Bridge.DEFAULT_WEB_ASSET_DIR, stagingDir);
+
+                // 2. Download live updated web files from GitHub Pages
+                long bust = System.currentTimeMillis();
+                int totalFiles = files.size();
+                for (int i = 0; i < totalFiles; i++) {
+                    String rel = files.get(i);
+                    File dest = new File(stagingDir, rel);
+                    String fileUrl = resolvedBase + rel + "?v=" + targetVersion + "&t=" + bust;
+                    long sz = downloadUrlToFile(fileUrl, dest);
+                    if (sz <= 0L) throw new Exception("Empty file: " + rel);
+
+                    int pct = 15 + (int) Math.round(((i + 1.0) / totalFiles) * 75.0);
+                    JSObject prog = new JSObject();
+                    prog.put("percent", Math.min(92, pct));
+                    prog.put("file", rel);
+                    notifyListeners("otaDownloadProgress", prog);
+                }
+
+                // 3. Validate critical files before activating
+                File indexFile = new File(stagingDir, "index.html");
+                File appJs = new File(stagingDir, "js/app.js");
+                File bridgeJs = new File(stagingDir, "js/native-bridge.js");
+                if (!indexFile.exists() || indexFile.length() < 2000L
+                    || !appJs.exists() || appJs.length() < 5000L
+                    || !bridgeJs.exists() || bridgeJs.length() < 1000L) {
+                    throw new Exception("OTA validation failed: missing core files");
+                }
+
+                // 4. Atomic swap to versioned OTA directory
+                File finalDir = new File(otaRoot, "v_" + targetVersion + "_" + System.currentTimeMillis());
+                if (!stagingDir.renameTo(finalDir)) {
+                    throw new Exception("Failed to activate OTA directory");
+                }
+
+                // Clean up older OTA directories
+                File[] existing = otaRoot.listFiles();
+                if (existing != null) {
+                    for (File child : existing) {
+                        if (!child.equals(finalDir)) deleteRecursive(child);
+                    }
+                }
+
+                // 5. Persist for Capacitor Bridge & mark unconfirmed for self-healing boot guard
+                getOtaPrefs(ctx).edit()
+                    .putInt("ota_version", targetVersion)
+                    .putString("ota_display_version", displayVersion != null ? displayVersion : "")
+                    .putBoolean("ota_unconfirmed", true)
+                    .putInt("ota_boot_attempts", 0)
+                    .apply();
+                persistCapacitorServerPath(ctx, finalDir.getAbsolutePath());
+
+                JSObject doneProg = new JSObject();
+                doneProg.put("percent", 100);
+                doneProg.put("stage", "reloading");
+                notifyListeners("otaDownloadProgress", doneProg);
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("version", targetVersion);
+                ret.put("displayVersion", displayVersion);
+                call.resolve(ret);
+
+                // Reload WebView on the new OTA directory (same https://localhost origin — zero data loss!)
+                if (getBridge() != null) {
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                        try {
+                            getBridge().setServerBasePath(finalDir.getAbsolutePath());
+                        } catch (Exception ignored) {}
+                    }, 180L);
+                }
+            } catch (Exception e) {
+                deleteRecursive(stagingDir);
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", e.getMessage() != null ? e.getMessage() : "ota_failed");
+                call.resolve(ret);
+            }
+        }).start();
     }
 }

@@ -15,6 +15,7 @@ import org.json.JSONObject;
 
 public class TripAlarmReceiver extends BroadcastReceiver {
     public static final String ACTION_FIRE_ALARM = "com.firasnajjar.salaryapp.FIRE_TRIP_ALARM";
+    public static final String ACTION_RESTORE_ACTIVE_TRIP = "com.firasnajjar.salaryapp.RESTORE_ACTIVE_TRIP";
     public static final String EXTRA_ALARM_ID = "alarm_id";
     public static final String EXTRA_KIND = "alarm_kind";
     public static final String EXTRA_TITLE = "alarm_title";
@@ -26,6 +27,14 @@ public class TripAlarmReceiver extends BroadcastReceiver {
     public void onReceive(Context ctx, Intent intent) {
         if (ctx == null || intent == null) return;
         String action = intent.getAction();
+
+        if (ACTION_RESTORE_ACTIVE_TRIP.equals(action)) {
+            JSONObject liveState = SalaryStateStore.loadLiveState(ctx);
+            if (liveState.optJSONObject("activeTrip") != null && liveState.optBoolean("activeTripNotifEnabled", true)) {
+                ActiveTripForegroundService.syncWithState(ctx, liveState);
+            }
+            return;
+        }
 
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
             || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
@@ -46,6 +55,15 @@ public class TripAlarmReceiver extends BroadcastReceiver {
         String shiftId = intent.getStringExtra(EXTRA_SHIFT_ID);
         String tripId = intent.getStringExtra(EXTRA_TRIP_ID);
 
+        // If this pre-trip alarm is for a trip that's ALREADY active, skip firing!
+        if ("pre-trip".equals(kind)) {
+            JSONObject live = SalaryStateStore.loadLiveState(ctx);
+            JSONObject active = live.optJSONObject("activeTrip");
+            if (active != null && tripId != null && tripId.equals(active.optString("id", ""))) {
+                return;
+            }
+        }
+
         if (title == null || title.isEmpty()) title = "תזכורת · מחברת";
         if (body == null) body = "";
 
@@ -53,7 +71,7 @@ public class TripAlarmReceiver extends BroadcastReceiver {
         int notifId = 5000 + Math.abs((alarmId != null ? alarmId : title).hashCode() % 40000);
 
         PendingIntent openPi = SalaryNotificationHelper.createAppActionIntent(
-            ctx, "open-today", shiftId, tripId, notifId
+            ctx, "open-today", shiftId, tripId, notifId, notifId
         );
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, SalaryNotificationHelper.CHANNEL_REMINDERS)
@@ -62,17 +80,19 @@ public class TripAlarmReceiver extends BroadcastReceiver {
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(openPi)
+            .setGroup(SalaryNotificationHelper.GROUP_REMINDERS)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
 
         if ("pre-trip".equals(kind) && shiftId != null && !shiftId.isEmpty() && tripId != null && !tripId.isEmpty()) {
+            SalaryStateStore.recordPreTripNotifId(ctx, notifId);
             PendingIntent startPi = SalaryNotificationHelper.createAppActionIntent(
-                ctx, "start-trip", shiftId, tripId, notifId + 1
+                ctx, "start-trip", shiftId, tripId, notifId + 1, notifId
             );
             PendingIntent editPi = SalaryNotificationHelper.createAppActionIntent(
-                ctx, "edit-trip", shiftId, tripId, notifId + 2
+                ctx, "edit-trip", shiftId, tripId, notifId + 2, notifId
             );
             builder.addAction(0, "▶ התחל סיבוב", startPi);
             builder.addAction(0, "🚆 מס׳ רכבת", editPi);
@@ -91,7 +111,6 @@ public class TripAlarmReceiver extends BroadcastReceiver {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
-        // Cancel previously stored alarms
         JSONArray oldAlarms = SalaryStateStore.loadAlarms(ctx);
         for (int i = 0; i < oldAlarms.length(); i++) {
             JSONObject old = oldAlarms.optJSONObject(i);

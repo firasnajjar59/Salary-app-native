@@ -65,6 +65,7 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
 
             views.setTextViewText(R.id.widgetStatusBadge, "● סיבוב פעיל");
             views.setInt(R.id.widgetStatusBadge, "setBackgroundResource", R.drawable.widget_badge_active);
+            views.setTextColor(R.id.widgetStatusBadge, 0xFFFFFFFF);
 
             if (startEpochMs > 0) {
                 long elapsedSinceStart = Math.max(0L, System.currentTimeMillis() - startEpochMs);
@@ -117,6 +118,7 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
 
             views.setTextViewText(R.id.widgetStatusBadge, plannedStart.isEmpty() ? "סיבוב הבא" : ("הבא · " + plannedStart));
             views.setInt(R.id.widgetStatusBadge, "setBackgroundResource", R.drawable.widget_badge_next);
+            views.setTextColor(R.id.widgetStatusBadge, 0xFFFFFFFF);
             views.setViewVisibility(R.id.widgetChronometer, View.GONE);
 
             views.setTextViewText(R.id.widgetRouteText, !route.isEmpty() ? route : "סיבוב מתוכנן מוכן להתחלה");
@@ -149,6 +151,7 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
         } else {
             views.setTextViewText(R.id.widgetStatusBadge, hasShift ? "משמרת היום" : "אין משמרת");
             views.setInt(R.id.widgetStatusBadge, "setBackgroundResource", R.drawable.widget_badge_idle);
+            views.setTextColor(R.id.widgetStatusBadge, androidx.core.content.ContextCompat.getColor(ctx, R.color.widget_badge_idle_text));
             views.setViewVisibility(R.id.widgetChronometer, View.GONE);
 
             if (hasShift) {

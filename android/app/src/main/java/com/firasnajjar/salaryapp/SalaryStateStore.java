@@ -6,11 +6,15 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.HashSet;
+import java.util.Set;
+
 public final class SalaryStateStore {
     private static final String PREFS_NAME = "salary_native_store_v1";
     private static final String KEY_LIVE_STATE = "live_state_json";
     private static final String KEY_ALARMS = "scheduled_alarms_json";
     private static final String KEY_PENDING_ACTION = "pending_action_json";
+    private static final String KEY_PRE_TRIP_NOTIF_IDS = "pre_trip_notif_ids";
 
     private SalaryStateStore() {}
 
@@ -73,5 +77,25 @@ public final class SalaryStateStore {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    public static void recordPreTripNotifId(Context ctx, int notifId) {
+        SharedPreferences p = prefs(ctx);
+        Set<String> cur = new HashSet<>(p.getStringSet(KEY_PRE_TRIP_NOTIF_IDS, new HashSet<>()));
+        cur.add(String.valueOf(notifId));
+        p.edit().putStringSet(KEY_PRE_TRIP_NOTIF_IDS, cur).apply();
+    }
+
+    public static Set<Integer> consumePreTripNotifIds(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        Set<String> raw = p.getStringSet(KEY_PRE_TRIP_NOTIF_IDS, null);
+        Set<Integer> out = new HashSet<>();
+        if (raw != null) {
+            for (String s : raw) {
+                try { out.add(Integer.parseInt(s)); } catch (Exception ignored) {}
+            }
+            p.edit().remove(KEY_PRE_TRIP_NOTIF_IDS).apply();
+        }
+        return out;
     }
 }

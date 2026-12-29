@@ -48,6 +48,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.firasnajjar.salaryapp.FIRE_TRIP_ALARM" />
+                <action android:name="com.firasnajjar.salaryapp.RESTORE_ACTIVE_TRIP" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />

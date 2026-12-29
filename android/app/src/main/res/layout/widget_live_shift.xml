@@ -19,7 +19,8 @@
             android:layout_width="20dp"
             android:layout_height="20dp"
             android:contentDescription="מחברת"
-            android:src="@drawable/ic_stat_notebook" />
+            android:src="@drawable/ic_stat_notebook"
+            android:tint="@color/widget_icon_tint" />
 
         <TextView
             android:id="@+id/widgetShiftTitle"
@@ -30,7 +31,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="מחברת · משמרת חי"
-            android:textColor="#F8FAFC"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13.5sp"
             android:textStyle="bold" />
 
@@ -39,7 +40,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text=""
-            android:textColor="#94A3B8"
+            android:textColor="@color/widget_text_secondary"
             android:textSize="11.5sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -62,7 +63,7 @@
             android:paddingEnd="9dp"
             android:paddingBottom="3dp"
             android:text="משמרת היום"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/widget_badge_idle_text"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -71,7 +72,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="10dp"
-            android:textColor="#86EFAC"
+            android:textColor="@color/widget_chrono_text"
             android:textSize="14sp"
             android:textStyle="bold"
             android:visibility="gone" />
@@ -86,7 +87,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="לא הוזנה משמרת להיום"
-        android:textColor="#FFFFFF"
+        android:textColor="@color/widget_text_primary"
         android:textSize="14.5sp"
         android:textStyle="bold" />
 
@@ -98,7 +99,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="פתח את מחברת להוספת משמרת"
-        android:textColor="#CBD5E1"
+        android:textColor="@color/widget_text_secondary"
         android:textSize="11.5sp" />
 
     <!-- Direct Action Buttons -->
@@ -135,7 +136,7 @@
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
             android:text="🚆 מס׳ רכבת"
-            android:textColor="#E2E8F0"
+            android:textColor="@color/widget_btn_sec_text"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>

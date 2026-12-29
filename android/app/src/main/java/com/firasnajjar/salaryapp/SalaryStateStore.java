@@ -15,6 +15,7 @@ public final class SalaryStateStore {
     private static final String KEY_ALARMS = "scheduled_alarms_json";
     private static final String KEY_PENDING_ACTION = "pending_action_json";
     private static final String KEY_PRE_TRIP_NOTIF_IDS = "pre_trip_notif_ids";
+    private static final String KEY_PENDING_SHARE = "pending_share_json";
 
     private SalaryStateStore() {}
 
@@ -71,6 +72,35 @@ public final class SalaryStateStore {
             JSONObject obj = new JSONObject(raw);
             long ts = obj.optLong("ts", 0);
             if (ts > 0 && (System.currentTimeMillis() - ts) > 120_000L) {
+                return null;
+            }
+            return obj;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static void savePendingShare(Context ctx, String filePath, String name, String mimeType, String text) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("filePath", filePath != null ? filePath : "");
+            obj.put("name", name != null ? name : "");
+            obj.put("mimeType", mimeType != null ? mimeType : "");
+            obj.put("text", text != null ? text : "");
+            obj.put("ts", System.currentTimeMillis());
+            prefs(ctx).edit().putString(KEY_PENDING_SHARE, obj.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public static JSONObject consumePendingShare(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String raw = p.getString(KEY_PENDING_SHARE, null);
+        if (raw == null || raw.isEmpty()) return null;
+        p.edit().remove(KEY_PENDING_SHARE).apply();
+        try {
+            JSONObject obj = new JSONObject(raw);
+            long ts = obj.optLong("ts", 0);
+            if (ts > 0 && (System.currentTimeMillis() - ts) > 300_000L) {
                 return null;
             }
             return obj;

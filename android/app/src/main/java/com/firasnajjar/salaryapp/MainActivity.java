@@ -1,12 +1,19 @@
 package com.firasnajjar.salaryapp;
 
 import android.app.NotificationManager;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 
 import com.getcapacitor.BridgeActivity;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 
 public class MainActivity extends BridgeActivity {
     @Override
@@ -14,6 +21,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SalaryNativePlugin.class);
         super.onCreate(savedInstanceState);
         handleIncomingOAuthIntent(getIntent());
+        handleIncomingShareIntent(getIntent());
         handleIncomingActionIntent(getIntent());
     }
 
@@ -22,6 +30,7 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleIncomingOAuthIntent(intent);
+        handleIncomingShareIntent(intent);
         handleIncomingActionIntent(intent);
     }
 
@@ -38,6 +47,93 @@ public class MainActivity extends BridgeActivity {
             SalaryNativePlugin.handleOAuthRedirect(this, data);
             intent.setData(null);
         }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        if (uri == null) return "";
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, new String[]{ OpenableColumns.DISPLAY_NAME }, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String n = cursor.getString(idx);
+                    if (n != null && !n.trim().isEmpty()) return n.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) {
+                try { cursor.close(); } catch (Exception ignored) {}
+            }
+        }
+        String last = uri.getLastPathSegment();
+        return last != null ? last : "";
+    }
+
+    private void handleIncomingShareIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+
+        Uri streamUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (streamUri == null && intent.getClipData() != null && intent.getClipData().getItemCount() > 0) {
+            ClipData.Item item = intent.getClipData().getItemAt(0);
+            if (item != null) streamUri = item.getUri();
+        }
+        String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+        String intentType = intent.getType() != null ? intent.getType() : "";
+
+        if (streamUri != null) {
+            try {
+                String resolvedMime = getContentResolver().getType(streamUri);
+                String mimeType = (resolvedMime != null && !resolvedMime.isEmpty()) ? resolvedMime : intentType;
+                String name = queryDisplayName(streamUri);
+                if (name.isEmpty()) {
+                    if (mimeType.contains("pdf")) name = "shared-document.pdf";
+                    else if (mimeType.contains("json")) name = "shared-data.json";
+                    else if (mimeType.startsWith("image/")) name = "shared-image.png";
+                    else name = "shared-file";
+                }
+                if ((mimeType.isEmpty() || "application/octet-stream".equals(mimeType)) && name.toLowerCase().endsWith(".pdf")) {
+                    mimeType = "application/pdf";
+                } else if ((mimeType.isEmpty() || "application/octet-stream".equals(mimeType)) && name.toLowerCase().endsWith(".json")) {
+                    mimeType = "application/json";
+                }
+
+                File shareDir = new File(getCacheDir(), "shared");
+                if (!shareDir.exists()) shareDir.mkdirs();
+                File outFile = new File(shareDir, "incoming_" + System.currentTimeMillis());
+
+                long copied = 0L;
+                final long maxBytes = 25L * 1024L * 1024L;
+                try (InputStream in = getContentResolver().openInputStream(streamUri);
+                     FileOutputStream fos = new FileOutputStream(outFile)) {
+                    if (in != null) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            copied += n;
+                            if (copied > maxBytes) throw new Exception("File too large");
+                            fos.write(buf, 0, n);
+                        }
+                        fos.flush();
+                    }
+                }
+
+                if (copied > 0L) {
+                    SalaryStateStore.savePendingShare(this, outFile.getAbsolutePath(), name, mimeType, sharedText != null ? sharedText : "");
+                    SalaryNativePlugin.notifySharedFileAvailable();
+                } else {
+                    outFile.delete();
+                }
+            } catch (Exception ignored) {}
+        } else if (sharedText != null && !sharedText.trim().isEmpty()) {
+            SalaryStateStore.savePendingShare(this, "", "טקסט משותף", "text/plain", sharedText);
+            SalaryNativePlugin.notifySharedFileAvailable();
+        }
+
+        intent.setAction(null);
+        intent.removeExtra(Intent.EXTRA_STREAM);
+        intent.removeExtra(Intent.EXTRA_TEXT);
     }
 
     private void handleIncomingActionIntent(Intent intent) {

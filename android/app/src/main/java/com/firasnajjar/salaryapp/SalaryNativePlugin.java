@@ -45,6 +45,7 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import android.content.SharedPreferences;
@@ -105,6 +106,12 @@ public class SalaryNativePlugin extends Plugin {
         if (activeInstance == this) activeInstance = null;
         activePrintWebView = null;
         super.handleOnDestroy();
+    }
+
+    public static void notifySharedFileAvailable() {
+        SalaryNativePlugin inst = activeInstance;
+        if (inst == null) return;
+        inst.notifyListeners("salarySharedFile", new JSObject());
     }
 
     /**
@@ -353,6 +360,49 @@ public class SalaryNativePlugin extends Plugin {
             ret.put("tripId", pending.optString("tripId", ""));
         }
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void consumePendingShare(PluginCall call) {
+        Context ctx = getContext();
+        JSONObject pending = SalaryStateStore.consumePendingShare(ctx);
+        if (pending == null) {
+            JSObject ret = new JSObject();
+            ret.put("hasShare", false);
+            call.resolve(ret);
+            return;
+        }
+        new Thread(() -> {
+            String filePath = pending.optString("filePath", "");
+            String name = pending.optString("name", "");
+            String mimeType = pending.optString("mimeType", "");
+            String text = pending.optString("text", "");
+            String base64 = "";
+
+            if (!filePath.isEmpty()) {
+                File f = new File(filePath);
+                if (f.exists() && f.isFile()) {
+                    try (InputStream in = new BufferedInputStream(new FileInputStream(f))) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                        base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                    } catch (Exception ignored) {
+                    } finally {
+                        try { f.delete(); } catch (Exception ignored) {}
+                    }
+                }
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("hasShare", !base64.isEmpty() || !text.isEmpty());
+            ret.put("name", name);
+            ret.put("mimeType", mimeType);
+            ret.put("base64", base64);
+            ret.put("text", text);
+            call.resolve(ret);
+        }).start();
     }
 
     private long getLocalVersionCode(Context ctx) {

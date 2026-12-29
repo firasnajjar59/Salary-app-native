@@ -1,0 +1,12 @@
+{
+  "appId": "com.firasnajjar.salaryapp",
+  "appName": "מחברת",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0f172a",
+    "allowMixedContent": false
+  }
+}

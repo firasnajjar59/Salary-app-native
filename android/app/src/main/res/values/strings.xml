@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">מחברת</string>
+    <string name="title_activity_main">מחברת</string>
+    <string name="package_name">com.firasnajjar.salaryapp</string>
+    <string name="custom_url_scheme">com.firasnajjar.salaryapp</string>
+    <string name="widget_live_shift_label">משמרת חי — מחברת</string>
+    <string name="widget_live_shift_desc">התחלה וסיום סיבובים והזנת מספר רכבת ישירות ממסך הבית</string>
+</resources>

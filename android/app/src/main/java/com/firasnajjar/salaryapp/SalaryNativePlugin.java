@@ -47,10 +47,19 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import androidx.browser.customtabs.CustomTabsIntent;
+
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.concurrent.Executor;
 
 @CapacitorPlugin(
@@ -65,6 +74,20 @@ import java.util.concurrent.Executor;
 public class SalaryNativePlugin extends Plugin {
     private static volatile SalaryNativePlugin activeInstance;
     private WebView activePrintWebView;
+
+    private static final String GOOGLE_ANDROID_CLIENT_ID =
+        "671607022405-r1e5rkecb2srnmp3fhupmd6b9s4metal.apps.googleusercontent.com";
+    private static final String GOOGLE_REDIRECT_SCHEME =
+        "com.googleusercontent.apps.671607022405-r1e5rkecb2srnmp3fhupmd6b9s4metal";
+    private static final String GOOGLE_REDIRECT_URI = GOOGLE_REDIRECT_SCHEME + ":/oauth2redirect";
+    private static final String GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+    private static final String GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+    private static final String PREFS_OAUTH = "salary_native_google_oauth";
+
+    private static final Object OAUTH_LOCK = new Object();
+    private static volatile PluginCall pendingOAuthCall = null;
+    private static volatile boolean oauthRedirectReceived = false;
+    private static volatile long oauthLaunchedAt = 0L;
 
     private static final int BIOMETRIC_AUTHENTICATORS =
         BiometricManager.Authenticators.BIOMETRIC_WEAK
@@ -612,5 +635,342 @@ public class SalaryNativePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Save/share failed: " + e.getMessage());
         }
+    }
+
+    public static boolean isGoogleOAuthRedirectUri(Uri uri) {
+        return uri != null && GOOGLE_REDIRECT_SCHEME.equalsIgnoreCase(uri.getScheme());
+    }
+
+    private static SharedPreferences getOAuthPrefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS_OAUTH, Context.MODE_PRIVATE);
+    }
+
+    private static String randomBase64Url(int numBytes) {
+        byte[] bytes = new byte[numBytes];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.encodeToString(bytes, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+    }
+
+    private static String sha256Base64Url(String input) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] digest = md.digest(input.getBytes(StandardCharsets.US_ASCII));
+        return Base64.encodeToString(digest, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+    }
+
+    private static String urlEnc(String s) throws Exception {
+        return URLEncoder.encode(s != null ? s : "", "UTF-8");
+    }
+
+    private static JSONObject postTokenRequest(String formBody) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(GOOGLE_TOKEN_URL).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(20000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+            byte[] payload = formBody.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+                os.flush();
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (stream != null) {
+                try (InputStream in = new BufferedInputStream(stream)) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                }
+            }
+            String text = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            JSONObject obj = text.trim().startsWith("{") ? new JSONObject(text) : new JSONObject();
+            obj.put("_httpStatus", code);
+            return obj;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static void resolvePendingOAuth(JSObject result) {
+        PluginCall callToResolve;
+        synchronized (OAUTH_LOCK) {
+            callToResolve = pendingOAuthCall;
+            pendingOAuthCall = null;
+            oauthRedirectReceived = false;
+            oauthLaunchedAt = 0L;
+        }
+        if (callToResolve != null) {
+            callToResolve.resolve(result);
+        }
+    }
+
+    public static void onHostActivityResumed() {
+        final long launched;
+        synchronized (OAUTH_LOCK) {
+            if (pendingOAuthCall == null || oauthRedirectReceived) return;
+            launched = oauthLaunchedAt;
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            PluginCall stale = null;
+            synchronized (OAUTH_LOCK) {
+                if (pendingOAuthCall != null
+                    && !oauthRedirectReceived
+                    && oauthLaunchedAt == launched
+                    && (System.currentTimeMillis() - launched) > 650L) {
+                    stale = pendingOAuthCall;
+                    pendingOAuthCall = null;
+                    oauthLaunchedAt = 0L;
+                }
+            }
+            if (stale != null) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("cancelled", true);
+                ret.put("reason", "cancelled");
+                stale.resolve(ret);
+            }
+        }, 700L);
+    }
+
+    public static void handleOAuthRedirect(Context ctx, Uri uri) {
+        if (!isGoogleOAuthRedirectUri(uri)) return;
+        synchronized (OAUTH_LOCK) {
+            oauthRedirectReceived = true;
+        }
+
+        String error = uri.getQueryParameter("error");
+        if (error != null && !error.isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("cancelled", "access_denied".equals(error));
+            ret.put("reason", error);
+            resolvePendingOAuth(ret);
+            return;
+        }
+
+        String code = uri.getQueryParameter("code");
+        String state = uri.getQueryParameter("state");
+        SharedPreferences prefs = getOAuthPrefs(ctx);
+        String expectedState = prefs.getString("pending_state", "");
+        String codeVerifier = prefs.getString("pending_verifier", "");
+        prefs.edit().remove("pending_state").remove("pending_verifier").apply();
+
+        if (code == null || code.isEmpty() || codeVerifier.isEmpty()
+            || (!expectedState.isEmpty() && !expectedState.equals(state))) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "invalid_oauth_state");
+            resolvePendingOAuth(ret);
+            return;
+        }
+
+        final Context appCtx = ctx.getApplicationContext();
+        new Thread(() -> {
+            try {
+                String form = "client_id=" + urlEnc(GOOGLE_ANDROID_CLIENT_ID)
+                    + "&code=" + urlEnc(code)
+                    + "&code_verifier=" + urlEnc(codeVerifier)
+                    + "&redirect_uri=" + urlEnc(GOOGLE_REDIRECT_URI)
+                    + "&grant_type=authorization_code";
+                JSONObject res = postTokenRequest(form);
+                int status = res.optInt("_httpStatus", 0);
+                String accessToken = res.optString("access_token", "");
+                if (status >= 200 && status < 300 && !accessToken.isEmpty()) {
+                    long expiresIn = res.optLong("expires_in", 3600L);
+                    String refreshToken = res.optString("refresh_token", "");
+                    SharedPreferences.Editor ed = getOAuthPrefs(appCtx).edit();
+                    ed.putString("access_token", accessToken);
+                    ed.putLong("expires_at", System.currentTimeMillis() + expiresIn * 1000L);
+                    if (!refreshToken.isEmpty()) {
+                        ed.putString("refresh_token", refreshToken);
+                    }
+                    ed.apply();
+
+                    JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    ret.put("accessToken", accessToken);
+                    ret.put("expiresIn", expiresIn);
+                    resolvePendingOAuth(ret);
+                } else {
+                    String errMsg = res.optString("error_description", res.optString("error", "token_exchange_failed"));
+                    JSObject ret = new JSObject();
+                    ret.put("ok", false);
+                    ret.put("reason", errMsg);
+                    resolvePendingOAuth(ret);
+                }
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("reason", e.getMessage() != null ? e.getMessage() : "network_error");
+                resolvePendingOAuth(ret);
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void googleDriveClearToken(PluginCall call) {
+        boolean full = Boolean.TRUE.equals(call.getBoolean("full", false));
+        SharedPreferences.Editor ed = getOAuthPrefs(getContext()).edit();
+        ed.remove("access_token").remove("expires_at");
+        if (full) {
+            ed.remove("refresh_token");
+        }
+        ed.apply();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void googleDriveAuth(PluginCall call) {
+        Context ctx = getContext();
+        boolean interactive = Boolean.TRUE.equals(call.getBoolean("interactive", true));
+        boolean forceConsent = Boolean.TRUE.equals(call.getBoolean("forceConsent", false));
+        String scope = call.getString("scope", "https://www.googleapis.com/auth/drive.appdata");
+
+        SharedPreferences prefs = getOAuthPrefs(ctx);
+        String cachedAccess = prefs.getString("access_token", "");
+        long expiresAt = prefs.getLong("expires_at", 0L);
+        String refreshToken = prefs.getString("refresh_token", "");
+
+        if (!forceConsent && !cachedAccess.isEmpty() && System.currentTimeMillis() < (expiresAt - 60_000L)) {
+            long remSec = Math.max(60L, (expiresAt - System.currentTimeMillis()) / 1000L);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("accessToken", cachedAccess);
+            ret.put("expiresIn", remSec);
+            call.resolve(ret);
+            return;
+        }
+
+        if (!forceConsent && !refreshToken.isEmpty()) {
+            final Context appCtx = ctx.getApplicationContext();
+            new Thread(() -> {
+                try {
+                    String form = "client_id=" + urlEnc(GOOGLE_ANDROID_CLIENT_ID)
+                        + "&refresh_token=" + urlEnc(refreshToken)
+                        + "&grant_type=refresh_token";
+                    JSONObject res = postTokenRequest(form);
+                    int status = res.optInt("_httpStatus", 0);
+                    String newAccess = res.optString("access_token", "");
+                    if (status >= 200 && status < 300 && !newAccess.isEmpty()) {
+                        long expiresIn = res.optLong("expires_in", 3600L);
+                        String newRefresh = res.optString("refresh_token", "");
+                        SharedPreferences.Editor ed = getOAuthPrefs(appCtx).edit();
+                        ed.putString("access_token", newAccess);
+                        ed.putLong("expires_at", System.currentTimeMillis() + expiresIn * 1000L);
+                        if (!newRefresh.isEmpty()) {
+                            ed.putString("refresh_token", newRefresh);
+                        }
+                        ed.apply();
+
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        ret.put("accessToken", newAccess);
+                        ret.put("expiresIn", expiresIn);
+                        call.resolve(ret);
+                        return;
+                    }
+                    // Refresh token revoked or invalid — clear it
+                    getOAuthPrefs(appCtx).edit().remove("access_token").remove("expires_at").remove("refresh_token").apply();
+                } catch (Exception ignored) {
+                    if (!interactive) {
+                        JSObject ret = new JSObject();
+                        ret.put("ok", false);
+                        ret.put("reason", "network_error");
+                        call.resolve(ret);
+                        return;
+                    }
+                }
+
+                if (!interactive) {
+                    JSObject ret = new JSObject();
+                    ret.put("ok", false);
+                    ret.put("reason", "interaction_required");
+                    call.resolve(ret);
+                    return;
+                }
+                launchInteractiveGoogleOAuth(call, scope, true);
+            }).start();
+            return;
+        }
+
+        if (!interactive) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "interaction_required");
+            call.resolve(ret);
+            return;
+        }
+
+        launchInteractiveGoogleOAuth(call, scope, forceConsent || refreshToken.isEmpty());
+    }
+
+    private void launchInteractiveGoogleOAuth(PluginCall call, String scope, boolean requestConsent) {
+        if (getActivity() == null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "no_activity");
+            call.resolve(ret);
+            return;
+        }
+
+        getActivity().runOnUiThread(() -> {
+            try {
+                String codeVerifier = randomBase64Url(48);
+                String codeChallenge = sha256Base64Url(codeVerifier);
+                String state = randomBase64Url(24);
+
+                getOAuthPrefs(getContext()).edit()
+                    .putString("pending_verifier", codeVerifier)
+                    .putString("pending_state", state)
+                    .apply();
+
+                synchronized (OAUTH_LOCK) {
+                    if (pendingOAuthCall != null && pendingOAuthCall != call) {
+                        JSObject prev = new JSObject();
+                        prev.put("ok", false);
+                        prev.put("cancelled", true);
+                        prev.put("reason", "superseded");
+                        pendingOAuthCall.resolve(prev);
+                    }
+                    pendingOAuthCall = call;
+                    oauthRedirectReceived = false;
+                    oauthLaunchedAt = System.currentTimeMillis();
+                }
+
+                Uri.Builder builder = Uri.parse(GOOGLE_AUTH_URL).buildUpon()
+                    .appendQueryParameter("client_id", GOOGLE_ANDROID_CLIENT_ID)
+                    .appendQueryParameter("redirect_uri", GOOGLE_REDIRECT_URI)
+                    .appendQueryParameter("response_type", "code")
+                    .appendQueryParameter("scope", scope != null && !scope.isEmpty()
+                        ? scope : "https://www.googleapis.com/auth/drive.appdata")
+                    .appendQueryParameter("code_challenge", codeChallenge)
+                    .appendQueryParameter("code_challenge_method", "S256")
+                    .appendQueryParameter("state", state)
+                    .appendQueryParameter("access_type", "offline");
+                if (requestConsent) {
+                    builder.appendQueryParameter("prompt", "consent");
+                }
+                Uri authUri = builder.build();
+
+                try {
+                    CustomTabsIntent customTabsIntent = new CustomTabsIntent.Builder()
+                        .setShowTitle(true)
+                        .build();
+                    customTabsIntent.launchUrl(getActivity(), authUri);
+                } catch (Exception fallbackEx) {
+                    Intent browserIntent = new Intent(Intent.ACTION_VIEW, authUri);
+                    browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getActivity().startActivity(browserIntent);
+                }
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("reason", e.getMessage() != null ? e.getMessage() : "oauth_launch_failed");
+                resolvePendingOAuth(ret);
+            }
+        });
     }
 }

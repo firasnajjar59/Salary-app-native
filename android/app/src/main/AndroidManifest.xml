@@ -31,6 +31,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.googleusercontent.apps.671607022405-r1e5rkecb2srnmp3fhupmd6b9s4metal" />
+            </intent-filter>
+
         </activity>
 
         <!-- Ongoing Foreground Service for YouTube-style Active Trip Notification -->

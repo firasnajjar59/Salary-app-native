@@ -3,6 +3,7 @@ package com.firasnajjar.salaryapp;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 
 import com.getcapacitor.BridgeActivity;
@@ -12,6 +13,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(SalaryNativePlugin.class);
         super.onCreate(savedInstanceState);
+        handleIncomingOAuthIntent(getIntent());
         handleIncomingActionIntent(getIntent());
     }
 
@@ -19,7 +21,23 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        handleIncomingOAuthIntent(intent);
         handleIncomingActionIntent(intent);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        SalaryNativePlugin.onHostActivityResumed();
+    }
+
+    private void handleIncomingOAuthIntent(Intent intent) {
+        if (intent == null) return;
+        Uri data = intent.getData();
+        if (data != null && SalaryNativePlugin.isGoogleOAuthRedirectUri(data)) {
+            SalaryNativePlugin.handleOAuthRedirect(this, data);
+            intent.setData(null);
+        }
     }
 
     private void handleIncomingActionIntent(Intent intent) {

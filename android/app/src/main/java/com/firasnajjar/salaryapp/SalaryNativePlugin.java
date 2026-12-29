@@ -15,6 +15,12 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.annotation.NonNull;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.FragmentActivity;
+
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -26,6 +32,8 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.util.concurrent.Executor;
 
 @CapacitorPlugin(
     name = "SalaryNative",
@@ -39,6 +47,10 @@ import org.json.JSONObject;
 public class SalaryNativePlugin extends Plugin {
     private static volatile SalaryNativePlugin activeInstance;
     private WebView activePrintWebView;
+
+    private static final int BIOMETRIC_AUTHENTICATORS =
+        BiometricManager.Authenticators.BIOMETRIC_WEAK
+            | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
 
     @Override
     public void load() {
@@ -86,6 +98,73 @@ public class SalaryNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("granted", true);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void biometricCheck(PluginCall call) {
+        Context ctx = getContext();
+        boolean available = false;
+        try {
+            BiometricManager bm = BiometricManager.from(ctx);
+            int res = bm.canAuthenticate(BIOMETRIC_AUTHENTICATORS);
+            available = (res == BiometricManager.BIOMETRIC_SUCCESS);
+        } catch (Exception ignored) {}
+        JSObject ret = new JSObject();
+        ret.put("available", available);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void biometricAuthenticate(PluginCall call) {
+        String title = call.getString("title", "פתיחת מחברת");
+        String subtitle = call.getString("subtitle", "אמת זהות באמצעות טביעת אצבע, זיהוי פנים או קוד מכשיר");
+        if (!(getActivity() instanceof FragmentActivity)) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "no_activity");
+            call.resolve(ret);
+            return;
+        }
+        FragmentActivity activity = (FragmentActivity) getActivity();
+        activity.runOnUiThread(() -> {
+            try {
+                Executor executor = ContextCompat.getMainExecutor(activity);
+                BiometricPrompt prompt = new BiometricPrompt(activity, executor, new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        call.resolve(ret);
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                        JSObject ret = new JSObject();
+                        ret.put("ok", false);
+                        ret.put("code", errorCode);
+                        ret.put("reason", errString != null ? errString.toString() : "error");
+                        call.resolve(ret);
+                    }
+
+                    @Override
+                    public void onAuthenticationFailed() {
+                        // BiometricPrompt keeps the sheet open for retry automatically
+                    }
+                });
+
+                BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title != null && !title.isEmpty() ? title : "פתיחת מחברת")
+                    .setSubtitle(subtitle != null ? subtitle : "")
+                    .setAllowedAuthenticators(BIOMETRIC_AUTHENTICATORS)
+                    .build();
+                prompt.authenticate(info);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("reason", e.getMessage() != null ? e.getMessage() : "exception");
+                call.resolve(ret);
+            }
+        });
     }
 
     @PluginMethod

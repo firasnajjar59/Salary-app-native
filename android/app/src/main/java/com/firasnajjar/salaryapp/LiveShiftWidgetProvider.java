@@ -124,7 +124,9 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(R.id.widgetRouteText, !route.isEmpty() ? route : "סיבוב מתוכנן מוכן להתחלה");
 
             StringBuilder meta = new StringBuilder();
-            if (!plannedStart.isEmpty() && !plannedEnd.isEmpty()) meta.append(plannedStart).append("–").append(plannedEnd);
+            if (!plannedStart.isEmpty() && !plannedEnd.isEmpty()) {
+                meta.append("\u2066").append(plannedStart).append("–").append(plannedEnd).append("\u2069");
+            }
             if (!rb.isEmpty()) {
                 if (meta.length() > 0) meta.append(" · ");
                 meta.append(rb);

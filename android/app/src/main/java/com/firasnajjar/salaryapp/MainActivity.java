@@ -26,6 +26,7 @@ public class MainActivity extends BridgeActivity {
         handleIncomingOAuthIntent(getIntent());
         handleIncomingShareIntent(getIntent());
         handleIncomingActionIntent(getIntent());
+        handleIncomingDispatcherIntent(getIntent());
     }
 
     @Override
@@ -35,12 +36,41 @@ public class MainActivity extends BridgeActivity {
         handleIncomingOAuthIntent(intent);
         handleIncomingShareIntent(intent);
         handleIncomingActionIntent(intent);
+        handleIncomingDispatcherIntent(intent);
     }
 
     @Override
     public void onResume() {
         super.onResume();
         SalaryNativePlugin.onHostActivityResumed();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            SalaryNativePlugin.notifyHostWindowFocused();
+        }
+    }
+
+    private void handleIncomingDispatcherIntent(Intent intent) {
+        if (intent == null) return;
+        String text = intent.getStringExtra(SalaryNotificationHelper.EXTRA_DISPATCHER_TEXT);
+        if (text == null || text.trim().isEmpty()) return;
+        String sender = intent.getStringExtra(SalaryNotificationHelper.EXTRA_DISPATCHER_SENDER);
+        int notifId = intent.getIntExtra(SalaryNotificationHelper.EXTRA_DISPATCHER_NOTIF_ID, 0);
+        if (notifId > 0) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                try { nm.cancel(notifId); } catch (Exception ignored) {}
+            }
+        }
+        SalaryStateStore.savePendingDispatcherMessage(this, text, sender != null ? sender : "");
+        SalaryNativePlugin.notifyDispatcherMessageAvailable();
+
+        intent.removeExtra(SalaryNotificationHelper.EXTRA_DISPATCHER_TEXT);
+        intent.removeExtra(SalaryNotificationHelper.EXTRA_DISPATCHER_SENDER);
+        intent.removeExtra(SalaryNotificationHelper.EXTRA_DISPATCHER_NOTIF_ID);
     }
 
     private void handleIncomingOAuthIntent(Intent intent) {

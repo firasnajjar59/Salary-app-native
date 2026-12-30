@@ -60,6 +60,17 @@
                 android:value="Ongoing live shift trip timer and quick finish/edit controls" />
         </service>
 
+        <!-- Opt-in Local Notification Listener for WhatsApp Dispatcher Shift Messages -->
+        <service
+            android:name=".DispatcherNotificationListenerService"
+            android:label="זיהוי הודעות סדרן (מחברת)"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- Exact Offline Alarm Receiver (pre-shift & 10-min pre-trip + reboot recovery) -->
         <receiver
             android:name=".TripAlarmReceiver"

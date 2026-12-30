@@ -20,6 +20,7 @@ import java.util.Set;
 public final class SalaryNotificationHelper {
     public static final String CHANNEL_ACTIVE_TRIP = "salary_active_trip_v2";
     public static final String CHANNEL_REMINDERS = "salary_reminders_v1";
+    public static final String CHANNEL_DISPATCHER = "salary_dispatcher_v1";
     public static final int ACTIVE_TRIP_NOTIF_ID = 4101;
 
     public static final String GROUP_ACTIVE_TRIP = "salary_active_trip_solo";
@@ -29,6 +30,9 @@ public final class SalaryNotificationHelper {
     public static final String EXTRA_SHIFT_ID = "salary_shift_id";
     public static final String EXTRA_TRIP_ID = "salary_trip_id";
     public static final String EXTRA_NOTIF_ID = "salary_notif_id";
+    public static final String EXTRA_DISPATCHER_TEXT = "salary_dispatcher_text";
+    public static final String EXTRA_DISPATCHER_SENDER = "salary_dispatcher_sender";
+    public static final String EXTRA_DISPATCHER_NOTIF_ID = "salary_dispatcher_notif_id";
 
     private SalaryNotificationHelper() {}
 
@@ -58,6 +62,16 @@ public final class SalaryNotificationHelper {
         reminderChannel.enableVibration(true);
         reminderChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(reminderChannel);
+
+        NotificationChannel dispatcherChannel = new NotificationChannel(
+            CHANNEL_DISPATCHER,
+            "הודעות סדרן (וואטסאפ)",
+            NotificationManager.IMPORTANCE_HIGH
+        );
+        dispatcherChannel.setDescription("הצעה מהירה להוספת משמרת כאשר מתקבלת הודעת סדרן בוואטסאפ");
+        dispatcherChannel.enableVibration(true);
+        dispatcherChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(dispatcherChannel);
     }
 
     public static PendingIntent createAppActionIntent(Context ctx, String action, String shiftId, String tripId, int requestCode) {
@@ -180,5 +194,49 @@ public final class SalaryNotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build();
+    }
+
+    public static void postDispatcherImportNotification(Context ctx, String sender, String text) {
+        if (ctx == null || text == null || text.trim().isEmpty()) return;
+        ensureChannels(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        int notifId = 5200 + (int) (Math.abs(text.hashCode()) % 400);
+        Intent intent = new Intent(ctx, MainActivity.class);
+        intent.setAction("com.firasnajjar.salaryapp.DISPATCHER_IMPORT_" + notifId);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra(EXTRA_DISPATCHER_TEXT, text);
+        intent.putExtra(EXTRA_DISPATCHER_SENDER, sender != null ? sender : "");
+        intent.putExtra(EXTRA_DISPATCHER_NOTIF_ID, notifId);
+
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent openPi = PendingIntent.getActivity(ctx, notifId, intent, flags);
+
+        String cleanPreview = text.replace("*", "").replaceAll("\\s+", " ").trim();
+        if (cleanPreview.length() > 140) cleanPreview = cleanPreview.substring(0, 140) + "…";
+        String title = (sender != null && !sender.trim().isEmpty())
+            ? ("📅 משמרת מהסדרן (" + sender.trim() + ")")
+            : "📅 משמרת חדשה מהסדרן";
+
+        Notification notif = new NotificationCompat.Builder(ctx, CHANNEL_DISPATCHER)
+            .setSmallIcon(R.drawable.ic_stat_notebook)
+            .setContentTitle(title)
+            .setContentText(cleanPreview)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(text.replace("*", "").trim()))
+            .setContentIntent(openPi)
+            .addAction(R.drawable.ic_stat_notebook, "➕ פתח לאישור במחברת", openPi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build();
+
+        try {
+            nm.notify(notifId, notif);
+        } catch (SecurityException ignored) {}
     }
 }

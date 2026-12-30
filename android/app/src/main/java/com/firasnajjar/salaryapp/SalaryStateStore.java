@@ -16,6 +16,10 @@ public final class SalaryStateStore {
     private static final String KEY_PENDING_ACTION = "pending_action_json";
     private static final String KEY_PRE_TRIP_NOTIF_IDS = "pre_trip_notif_ids";
     private static final String KEY_PENDING_SHARE = "pending_share_json";
+    private static final String KEY_DISPATCHER_LISTENER_ENABLED = "dispatcher_listener_enabled";
+    private static final String KEY_DISPATCHER_SENDER_FILTER = "dispatcher_sender_filter";
+    private static final String KEY_PENDING_DISPATCHER_MSG = "pending_dispatcher_msg_json";
+    private static final String KEY_DISPATCHER_SEEN_HASHES = "dispatcher_seen_hashes_json";
 
     private SalaryStateStore() {}
 
@@ -107,6 +111,86 @@ public final class SalaryStateStore {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    public static void setDispatcherListenerConfig(Context ctx, boolean enabled, String senderFilter) {
+        prefs(ctx).edit()
+            .putBoolean(KEY_DISPATCHER_LISTENER_ENABLED, enabled)
+            .putString(KEY_DISPATCHER_SENDER_FILTER, senderFilter != null ? senderFilter.trim() : "")
+            .apply();
+    }
+
+    public static boolean isDispatcherListenerEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_DISPATCHER_LISTENER_ENABLED, true);
+    }
+
+    public static String getDispatcherSenderFilter(Context ctx) {
+        String s = prefs(ctx).getString(KEY_DISPATCHER_SENDER_FILTER, "");
+        return s != null ? s.trim() : "";
+    }
+
+    public static void savePendingDispatcherMessage(Context ctx, String text, String sender) {
+        if (text == null || text.trim().isEmpty()) return;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("text", text);
+            obj.put("sender", sender != null ? sender : "");
+            obj.put("ts", System.currentTimeMillis());
+            prefs(ctx).edit().putString(KEY_PENDING_DISPATCHER_MSG, obj.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public static JSONObject consumePendingDispatcherMessage(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String raw = p.getString(KEY_PENDING_DISPATCHER_MSG, null);
+        if (raw == null || raw.isEmpty()) return null;
+        p.edit().remove(KEY_PENDING_DISPATCHER_MSG).apply();
+        try {
+            JSONObject obj = new JSONObject(raw);
+            long ts = obj.optLong("ts", 0L);
+            if (ts > 0L && (System.currentTimeMillis() - ts) > 24L * 60L * 60L * 1000L) {
+                return null;
+            }
+            return obj;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static boolean hasSeenDispatcherHash(Context ctx, String hash) {
+        if (hash == null || hash.isEmpty()) return false;
+        try {
+            String raw = prefs(ctx).getString(KEY_DISPATCHER_SEEN_HASHES, "{}");
+            JSONObject map = new JSONObject(raw != null ? raw : "{}");
+            long ts = map.optLong(hash, 0L);
+            return ts > 0L && (System.currentTimeMillis() - ts) < 12L * 60L * 60L * 1000L;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void markDispatcherHashSeen(Context ctx, String hash) {
+        if (hash == null || hash.isEmpty()) return;
+        try {
+            SharedPreferences p = prefs(ctx);
+            String raw = p.getString(KEY_DISPATCHER_SEEN_HASHES, "{}");
+            JSONObject oldMap = new JSONObject(raw != null ? raw : "{}");
+            JSONObject cleaned = new JSONObject();
+            long now = System.currentTimeMillis();
+            long cutoff = now - (12L * 60L * 60L * 1000L);
+            JSONArray keys = oldMap.names();
+            if (keys != null) {
+                for (int i = 0; i < keys.length(); i++) {
+                    String k = keys.optString(i, "");
+                    long ts = oldMap.optLong(k, 0L);
+                    if (!k.isEmpty() && ts >= cutoff) {
+                        cleaned.put(k, ts);
+                    }
+                }
+            }
+            cleaned.put(hash, now);
+            p.edit().putString(KEY_DISPATCHER_SEEN_HASHES, cleaned.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     public static void recordPreTripNotifId(Context ctx, int notifId) {

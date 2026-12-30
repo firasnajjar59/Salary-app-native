@@ -1,6 +1,9 @@
 package com.firasnajjar.salaryapp;
 
 import android.Manifest;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -109,6 +112,7 @@ public class SalaryNativePlugin extends Plugin {
         "js/native-bridge.js",
         "js/roster-import.js",
         "js/company-compare.js",
+        "js/dispatcher-import.js",
         "js/push.js"
     );
 
@@ -139,6 +143,18 @@ public class SalaryNativePlugin extends Plugin {
         SalaryNativePlugin inst = activeInstance;
         if (inst == null) return;
         inst.notifyListeners("salarySharedFile", new JSObject());
+    }
+
+    public static void notifyDispatcherMessageAvailable() {
+        SalaryNativePlugin inst = activeInstance;
+        if (inst == null) return;
+        inst.notifyListeners("dispatcherMessageReceived", new JSObject());
+    }
+
+    public static void notifyHostWindowFocused() {
+        SalaryNativePlugin inst = activeInstance;
+        if (inst == null) return;
+        inst.notifyListeners("hostWindowFocused", new JSObject());
     }
 
     /**
@@ -1748,5 +1764,111 @@ public class SalaryNativePlugin extends Plugin {
                 call.resolve(ret);
             }
         }).start();
+    }
+
+    // ==================== Dispatcher Clipboard & Notification Listener ====================
+
+    private static boolean isNotificationListenerGranted(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            String enabledListeners = Settings.Secure.getString(
+                ctx.getContentResolver(),
+                "enabled_notification_listeners"
+            );
+            if (enabledListeners == null || enabledListeners.trim().isEmpty()) return false;
+            ComponentName target = new ComponentName(ctx, DispatcherNotificationListenerService.class);
+            String full = target.flattenToString();
+            String shortName = target.flattenToShortString();
+            String[] parts = enabledListeners.split(":");
+            for (String p : parts) {
+                if (p == null) continue;
+                String trimmed = p.trim();
+                if (trimmed.equals(full) || trimmed.equals(shortName)) {
+                    return true;
+                }
+                ComponentName cn = ComponentName.unflattenFromString(trimmed);
+                if (cn != null && cn.equals(target)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    @PluginMethod
+    public void readClipboardText(PluginCall call) {
+        Context ctx = getContext();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            String text = "";
+            try {
+                ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip()) {
+                    ClipData clip = cm.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence cs = clip.getItemAt(0).coerceToText(ctx);
+                        if (cs != null) text = cs.toString();
+                    }
+                }
+            } catch (Exception ignored) {}
+            JSObject ret = new JSObject();
+            ret.put("text", text);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void getNotificationListenerStatus(PluginCall call) {
+        Context ctx = getContext();
+        JSObject ret = new JSObject();
+        ret.put("granted", isNotificationListenerGranted(ctx));
+        ret.put("enabled", SalaryStateStore.isDispatcherListenerEnabled(ctx));
+        ret.put("senderFilter", SalaryStateStore.getDispatcherSenderFilter(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openNotificationListenerSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("error", e.getMessage() != null ? e.getMessage() : "open_settings_failed");
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void setDispatcherListenerConfig(PluginCall call) {
+        Context ctx = getContext();
+        boolean enabled = call.getBoolean("enabled", SalaryStateStore.isDispatcherListenerEnabled(ctx));
+        String senderFilter = call.getString("senderFilter", SalaryStateStore.getDispatcherSenderFilter(ctx));
+        SalaryStateStore.setDispatcherListenerConfig(ctx, enabled, senderFilter);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("granted", isNotificationListenerGranted(ctx));
+        ret.put("enabled", SalaryStateStore.isDispatcherListenerEnabled(ctx));
+        ret.put("senderFilter", SalaryStateStore.getDispatcherSenderFilter(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void consumePendingDispatcherMessage(PluginCall call) {
+        JSONObject pending = SalaryStateStore.consumePendingDispatcherMessage(getContext());
+        JSObject ret = new JSObject();
+        if (pending == null) {
+            ret.put("hasMessage", false);
+            call.resolve(ret);
+            return;
+        }
+        ret.put("hasMessage", true);
+        ret.put("text", pending.optString("text", ""));
+        ret.put("sender", pending.optString("sender", ""));
+        call.resolve(ret);
     }
 }

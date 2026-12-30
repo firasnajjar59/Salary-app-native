@@ -12,6 +12,7 @@ import android.os.Environment;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.print.PdfPrintHelper;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
@@ -343,6 +344,139 @@ public class SalaryNativePlugin extends Plugin {
                 call.resolve();
             } catch (Exception e) {
                 call.reject("Print failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void exportPdfFromHtml(PluginCall call) {
+        String html = call.getString("html", "");
+        String rawTitle = call.getString("title", "mahberet-report");
+        String action = call.getString("action", "view");
+        if (html == null || html.isEmpty() || getActivity() == null) {
+            call.reject("Missing HTML content");
+            return;
+        }
+        String baseName = rawTitle != null
+            ? rawTitle.trim().replaceAll("[^a-zA-Z0-9._\\-\\u0590-\\u05FF ]", "_").replaceAll("\\s+", "_")
+            : "mahberet-report";
+        if (baseName.isEmpty()) baseName = "mahberet-report";
+        final String fileName = baseName.toLowerCase().endsWith(".pdf") ? baseName : (baseName + ".pdf");
+        final Context ctx = getContext();
+
+        getActivity().runOnUiThread(() -> {
+            try {
+                WebView webView = new WebView(getActivity());
+                webView.getSettings().setJavaScriptEnabled(false);
+                webView.getSettings().setBuiltInZoomControls(false);
+                webView.setWebViewClient(new WebViewClient() {
+                    private boolean started = false;
+
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        return false;
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if (started) return;
+                        started = true;
+                        view.postDelayed(() -> {
+                            try {
+                                File dir = new File(ctx.getCacheDir(), "exports");
+                                if (!dir.exists()) dir.mkdirs();
+                                File pdfFile = new File(dir, fileName);
+
+                                PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(fileName);
+                                PrintAttributes attrs = new PrintAttributes.Builder()
+                                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                                    .setResolution(new PrintAttributes.Resolution("pdf", "pdf", 300, 300))
+                                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                                    .build();
+
+                                PdfPrintHelper.printToPdfFile(adapter, attrs, pdfFile, new PdfPrintHelper.Callback() {
+                                    @Override
+                                    public void onSuccess(File outPdf) {
+                                        boolean savedDownloads = false;
+                                        if ("save".equals(action) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                            try {
+                                                ContentValues values = new ContentValues();
+                                                values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                                                values.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
+                                                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                                                Uri itemUri = ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                                                if (itemUri != null) {
+                                                    try (InputStream in = new BufferedInputStream(new FileInputStream(outPdf));
+                                                         OutputStream os = ctx.getContentResolver().openOutputStream(itemUri)) {
+                                                        if (os != null) {
+                                                            byte[] buf = new byte[16384];
+                                                            int n;
+                                                            while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
+                                                            os.flush();
+                                                            savedDownloads = true;
+                                                        }
+                                                    }
+                                                }
+                                            } catch (Exception ignored) {}
+                                        }
+
+                                        try {
+                                            Uri pdfUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outPdf);
+                                            if ("share".equals(action)) {
+                                                Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                                                sendIntent.setType("application/pdf");
+                                                sendIntent.putExtra(Intent.EXTRA_STREAM, pdfUri);
+                                                sendIntent.putExtra(Intent.EXTRA_SUBJECT, fileName);
+                                                sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                                Intent chooser = Intent.createChooser(sendIntent, "שיתוף קובץ PDF");
+                                                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                                ctx.startActivity(chooser);
+                                            } else if ("view".equals(action)) {
+                                                Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                                                viewIntent.setDataAndType(pdfUri, "application/pdf");
+                                                viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                                try {
+                                                    ctx.startActivity(viewIntent);
+                                                } catch (Exception noViewer) {
+                                                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                                                    sendIntent.setType("application/pdf");
+                                                    sendIntent.putExtra(Intent.EXTRA_STREAM, pdfUri);
+                                                    sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                                    Intent chooser = Intent.createChooser(sendIntent, "פתיחה / שיתוף PDF");
+                                                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                                    ctx.startActivity(chooser);
+                                                }
+                                            }
+                                        } catch (Exception ignored) {}
+
+                                        JSObject ret = new JSObject();
+                                        ret.put("ok", true);
+                                        ret.put("filename", fileName);
+                                        ret.put("savedToDownloads", savedDownloads);
+                                        call.resolve(ret);
+                                    }
+
+                                    @Override
+                                    public void onError(String message) {
+                                        JSObject ret = new JSObject();
+                                        ret.put("ok", false);
+                                        ret.put("error", message != null ? message : "pdf_failed");
+                                        call.resolve(ret);
+                                    }
+                                });
+                            } catch (Exception e) {
+                                JSObject ret = new JSObject();
+                                ret.put("ok", false);
+                                ret.put("error", e.getMessage() != null ? e.getMessage() : "pdf_exception");
+                                call.resolve(ret);
+                            }
+                        }, 180L);
+                    }
+                });
+                activePrintWebView = webView;
+                webView.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
+            } catch (Exception e) {
+                call.reject("PDF export failed: " + e.getMessage());
             }
         });
     }

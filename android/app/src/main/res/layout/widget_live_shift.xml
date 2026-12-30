@@ -133,8 +133,8 @@
                 android:textStyle="bold"
                 android:visibility="gone" />
 
-            <!-- Push RB & Train pills cleanly to the left end -->
-            <View
+            <!-- Push RB & Train pills cleanly to the left end (FrameLayout is RemoteView-safe) -->
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />
@@ -207,8 +207,8 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Flexible spacer keeps actions anchored neatly at bottom on any widget height -->
-    <View
+    <!-- Flexible spacer keeps actions anchored neatly at bottom (FrameLayout is RemoteView-safe) -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />

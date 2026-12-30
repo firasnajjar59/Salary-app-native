@@ -62,6 +62,15 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
         } catch (Exception ignored) {}
     }
 
+    private static String trainRbBtnLabel(String trainNo, String rb) {
+        boolean hasT = trainNo != null && !trainNo.isEmpty();
+        boolean hasR = rb != null && !rb.isEmpty();
+        if (hasT && hasR) return "🚆 " + trainNo + " · " + rb;
+        if (hasT) return "🚆 רכבת " + trainNo;
+        if (hasR) return "🚆 " + rb + " · רכבת";
+        return "🚆 רכבת / RB";
+    }
+
     private static void updateWidget(Context ctx, AppWidgetManager mgr, int widgetId) {
         JSONObject state = SalaryStateStore.loadLiveState(ctx);
         RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.widget_live_shift);
@@ -71,8 +80,6 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
         String shiftLabel = state.optString("shiftLabel", "אין משמרת היום");
         int completed = state.optInt("completedTrips", 0);
         int total = state.optInt("totalTrips", 0);
-        String extraLoopType = state.optString("extraLoopType", "none");
-        String nightLineType = state.optString("nightLineType", "none");
         JSONObject active = state.optJSONObject("activeTrip");
         JSONObject next = state.optJSONObject("nextTrip");
 
@@ -80,15 +87,16 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.widgetTripsProgress, total > 0 ? (completed + "/" + total) : "");
         views.setViewVisibility(R.id.widgetTripsProgress, total > 0 ? View.VISIBLE : View.GONE);
 
-        // ONLY header & info text open Mahberet; all buttons execute silently in background!
+        // ONLY header & info text open Mahberet; trip controls execute silently in background!
         PendingIntent openAppPi = SalaryNotificationHelper.createAppActionIntent(ctx, "open-today", shiftId, "", 7100 + widgetId);
         views.setOnClickPendingIntent(R.id.widgetHeaderRow, openAppPi);
         views.setOnClickPendingIntent(R.id.widgetInfoArea, openAppPi);
 
-        int secTextColor = ContextCompat.getColor(ctx, R.color.widget_btn_sec_text);
+        String activeTripId = "";
 
         if (active != null) {
             String tripId = active.optString("id", "");
+            activeTripId = tripId;
             String startTime = active.optString("startTime", "");
             String plannedEnd = active.optString("plannedEnd", "");
             String route = active.optString("route", "");
@@ -129,7 +137,6 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(R.id.widgetMetaText, meta.toString());
             views.setViewVisibility(R.id.widgetMetaText, meta.length() > 0 ? View.VISIBLE : View.GONE);
 
-            // Next-up subtle preview while driving an active trip
             if (next != null) {
                 String nStart = next.optString("plannedStart", "");
                 String nRoute = next.optString("route", "");
@@ -153,11 +160,11 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
             );
             views.setOnClickPendingIntent(R.id.widgetPrimaryBtn, finishPi);
 
-            // Secondary action: Floating mini-dialog for train number (no full app launch!)
+            // Secondary action: Floating mini-dialog for Train + RB (no full app launch!)
             views.setViewVisibility(R.id.widgetSecondaryBtn, View.VISIBLE);
-            views.setTextViewText(R.id.widgetSecondaryBtn, trainNo.isEmpty() ? "🚆 מס׳ רכבת" : ("🚆 רכבת " + trainNo));
+            views.setTextViewText(R.id.widgetSecondaryBtn, trainRbBtnLabel(trainNo, rb));
             PendingIntent trainPi = SalaryNotificationHelper.createQuickTrainDialogIntent(
-                ctx, shiftId, tripId, trainNo, primaryLine, 7300 + widgetId
+                ctx, shiftId, tripId, trainNo, rb, primaryLine, 7300 + widgetId
             );
             views.setOnClickPendingIntent(R.id.widgetSecondaryBtn, trainPi);
 
@@ -201,11 +208,11 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
             );
             views.setOnClickPendingIntent(R.id.widgetPrimaryBtn, startPi);
 
-            // Secondary action: Floating mini-dialog for train number (no full app launch!)
+            // Secondary action: Floating mini-dialog for Train + RB (no full app launch!)
             views.setViewVisibility(R.id.widgetSecondaryBtn, View.VISIBLE);
-            views.setTextViewText(R.id.widgetSecondaryBtn, trainNo.isEmpty() ? "🚆 מס׳ רכבת" : ("🚆 רכבת " + trainNo));
+            views.setTextViewText(R.id.widgetSecondaryBtn, trainRbBtnLabel(trainNo, rb));
             PendingIntent trainPi = SalaryNotificationHelper.createQuickTrainDialogIntent(
-                ctx, shiftId, tripId, trainNo, primaryLine, 7500 + widgetId
+                ctx, shiftId, tripId, trainNo, rb, primaryLine, 7500 + widgetId
             );
             views.setOnClickPendingIntent(R.id.widgetSecondaryBtn, trainPi);
 
@@ -218,10 +225,9 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
 
             if (hasShift) {
                 views.setTextViewText(R.id.widgetRouteText, total > 0 ? "כל הסיבובים הושלמו ✓" : "משמרת פעילה · ללא סיבוב מתוכנן");
-                views.setTextViewText(R.id.widgetMetaText, "אפשר להתחיל סיבוב חופשי או לסמן תוספות למטה");
+                views.setTextViewText(R.id.widgetMetaText, "התחל סיבוב חופשי או תעד דוח / אישור");
                 views.setViewVisibility(R.id.widgetMetaText, View.VISIBLE);
 
-                // Start a free unscheduled trip right in the background!
                 views.setTextViewText(R.id.widgetPrimaryBtn, "▶ סיבוב חופשי");
                 views.setInt(R.id.widgetPrimaryBtn, "setBackgroundResource", R.drawable.widget_btn_primary);
                 PendingIntent freeTripPi = SalaryNotificationHelper.createWidgetBgActionIntent(
@@ -244,43 +250,23 @@ public class LiveShiftWidgetProvider extends AppWidgetProvider {
             }
         }
 
-        // Quick Shift Extras Row (Half Loop / Full Loop / Night Line — 100% background toggles!)
+        // Bottom row: Quick Report & Approval (auto-linked to active trip when running!)
         if (hasShift) {
-            views.setViewVisibility(R.id.widgetExtrasRow, View.VISIBLE);
+            views.setViewVisibility(R.id.widgetTripDocsRow, View.VISIBLE);
+            boolean linkedToActive = !activeTripId.isEmpty();
+            views.setTextViewText(R.id.widgetReportBtn, linkedToActive ? "📝 דוח לסיבוב" : "📝 הוסף דוח");
+            views.setTextViewText(R.id.widgetApprovalBtn, linkedToActive ? "✅ אישור לסיבוב" : "✅ אישור / שינוי");
 
-            boolean isHalf = "half".equals(extraLoopType);
-            boolean isFull = "full".equals(extraLoopType);
-            views.setTextViewText(R.id.widgetChipHalfLoop, isHalf ? "✓ חצי סיבוב" : "חצי סיבוב");
-            views.setInt(R.id.widgetChipHalfLoop, "setBackgroundResource", isHalf ? R.drawable.widget_chip_on : R.drawable.widget_chip_off);
-            views.setTextColor(R.id.widgetChipHalfLoop, isHalf ? 0xFFFFFFFF : secTextColor);
-            views.setOnClickPendingIntent(
-                R.id.widgetChipHalfLoop,
-                SalaryNotificationHelper.createWidgetBgActionIntent(ctx, "bg-toggle-extra-loop", shiftId, "", "half", 7700 + widgetId, 0)
+            PendingIntent reportPi = SalaryNotificationHelper.createAppActionIntent(
+                ctx, "open-report", shiftId, activeTripId, 7700 + widgetId
             );
-
-            views.setTextViewText(R.id.widgetChipFullLoop, isFull ? "✓ סיבוב מלא" : "סיבוב מלא");
-            views.setInt(R.id.widgetChipFullLoop, "setBackgroundResource", isFull ? R.drawable.widget_chip_on : R.drawable.widget_chip_off);
-            views.setTextColor(R.id.widgetChipFullLoop, isFull ? 0xFFFFFFFF : secTextColor);
-            views.setOnClickPendingIntent(
-                R.id.widgetChipFullLoop,
-                SalaryNotificationHelper.createWidgetBgActionIntent(ctx, "bg-toggle-extra-loop", shiftId, "", "full", 7800 + widgetId, 0)
+            PendingIntent approvalPi = SalaryNotificationHelper.createAppActionIntent(
+                ctx, "open-approval", shiftId, activeTripId, 7800 + widgetId
             );
-
-            boolean hasNight = "to2".equals(nightLineType) || "to3".equals(nightLineType) || "over3".equals(nightLineType);
-            String nightLabel = "🌙 לילה";
-            if ("to2".equals(nightLineType)) nightLabel = "✓ עד 02:00";
-            else if ("to3".equals(nightLineType)) nightLabel = "✓ עד 03:00";
-            else if ("over3".equals(nightLineType)) nightLabel = "✓ מעל 03:00";
-
-            views.setTextViewText(R.id.widgetChipNightLine, nightLabel);
-            views.setInt(R.id.widgetChipNightLine, "setBackgroundResource", hasNight ? R.drawable.widget_chip_night_on : R.drawable.widget_chip_off);
-            views.setTextColor(R.id.widgetChipNightLine, hasNight ? 0xFFFFFFFF : secTextColor);
-            views.setOnClickPendingIntent(
-                R.id.widgetChipNightLine,
-                SalaryNotificationHelper.createWidgetBgActionIntent(ctx, "bg-cycle-night-line", shiftId, "", "", 7900 + widgetId, 0)
-            );
+            views.setOnClickPendingIntent(R.id.widgetReportBtn, reportPi);
+            views.setOnClickPendingIntent(R.id.widgetApprovalBtn, approvalPi);
         } else {
-            views.setViewVisibility(R.id.widgetExtrasRow, View.GONE);
+            views.setViewVisibility(R.id.widgetTripDocsRow, View.GONE);
         }
 
         mgr.updateAppWidget(widgetId, views);

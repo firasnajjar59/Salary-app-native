@@ -790,6 +790,7 @@ public class SalaryNativePlugin extends Plugin {
         }
         ActiveTripForegroundService.syncWithState(ctx, state);
         LiveShiftWidgetProvider.updateAllWidgets(ctx);
+        MahberetTileWidgetProvider.updateAllWidgets(ctx);
         call.resolve();
     }
 

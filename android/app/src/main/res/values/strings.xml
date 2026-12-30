@@ -5,5 +5,7 @@
     <string name="package_name">com.firasnajjar.salaryapp</string>
     <string name="custom_url_scheme">com.firasnajjar.salaryapp</string>
     <string name="widget_live_shift_label">משמרת חי — מחברת</string>
-    <string name="widget_live_shift_desc">התחלה וסיום סיבובים והזנת מספר רכבת ישירות ממסך הבית</string>
+    <string name="widget_live_shift_desc">התחלה וסיום סיבובים, רכבת/RB ודוחות ישירות ממסך הבית</string>
+    <string name="widget_tile_label">כרטיס מידע — מחברת (2×2)</string>
+    <string name="widget_tile_desc">כרטיס קומפקטי לבחירה: שכר החודש, משמרת הבאה, סיבובים היום או נסיעה הבאה</string>
 </resources>

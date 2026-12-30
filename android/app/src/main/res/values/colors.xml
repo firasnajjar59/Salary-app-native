@@ -12,4 +12,19 @@
     <color name="widget_btn_sec_bg">#F1F5F9</color>
     <color name="widget_btn_sec_stroke">#CBD5E1</color>
     <color name="widget_btn_sec_text">#0F172A</color>
+
+    <!-- Material You 2x2 Summary Tile Widget (Light) -->
+    <color name="tile_salary_bg">#EEF2FF</color>
+    <color name="tile_salary_stroke">#C7D2FE</color>
+    <color name="tile_salary_label">#4338CA</color>
+    <color name="tile_next_shift_bg">#ECFDF5</color>
+    <color name="tile_next_shift_stroke">#A7F3D0</color>
+    <color name="tile_next_shift_label">#047857</color>
+    <color name="tile_today_bg">#F1F5F9</color>
+    <color name="tile_today_stroke">#CBD5E1</color>
+    <color name="tile_today_label">#0369A1</color>
+    <color name="tile_next_trip_bg">#FFF1F2</color>
+    <color name="tile_next_trip_stroke">#FECDD3</color>
+    <color name="tile_next_trip_label">#BE123C</color>
+    <color name="tile_divider">#CBD5E1</color>
 </resources>

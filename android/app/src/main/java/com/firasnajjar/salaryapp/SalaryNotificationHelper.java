@@ -7,9 +7,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
-import android.os.SystemClock;
-import android.view.View;
-import android.widget.RemoteViews;
+import android.os.Bundle;
 
 import androidx.core.app.NotificationCompat;
 
@@ -18,7 +16,7 @@ import org.json.JSONObject;
 import java.util.Set;
 
 public final class SalaryNotificationHelper {
-    public static final String CHANNEL_ACTIVE_TRIP = "salary_active_trip_v2";
+    public static final String CHANNEL_ACTIVE_TRIP = "salary_active_trip_v3";
     public static final String CHANNEL_REMINDERS = "salary_reminders_v1";
     public static final String CHANNEL_DISPATCHER = "salary_dispatcher_v1";
     public static final int ACTIVE_TRIP_NOTIF_ID = 4101;
@@ -43,10 +41,10 @@ public final class SalaryNotificationHelper {
 
         NotificationChannel activeChannel = new NotificationChannel(
             CHANNEL_ACTIVE_TRIP,
-            "סיבוב פעיל (ווידג׳ט)",
-            NotificationManager.IMPORTANCE_HIGH
+            "משמרת פעילה (Live Update)",
+            NotificationManager.IMPORTANCE_DEFAULT
         );
-        activeChannel.setDescription("ווידג׳ט התראה קבוע בזמן סיבוב פעיל עם טיימר וכפתורי פעולה גלויים תמיד");
+        activeChannel.setDescription("התראה חיה ונקייה במהלך המשמרת — טיימר סיבוב פעיל, ספירה לאחור בהפסקה וכפתורי שליטה מהירה");
         activeChannel.setSound(null, null);
         activeChannel.enableVibration(false);
         activeChannel.setShowBadge(false);
@@ -125,6 +123,7 @@ public final class SalaryNotificationHelper {
         String shiftId,
         String tripId,
         String currentTrain,
+        String currentRb,
         String tripLabel,
         int requestCode
     ) {
@@ -134,6 +133,7 @@ public final class SalaryNotificationHelper {
         intent.putExtra(EXTRA_SHIFT_ID, shiftId != null ? shiftId : "");
         intent.putExtra(EXTRA_TRIP_ID, tripId != null ? tripId : "");
         intent.putExtra(WidgetQuickInputActivity.EXTRA_CURRENT_TRAIN, currentTrain != null ? currentTrain : "");
+        intent.putExtra(WidgetQuickInputActivity.EXTRA_CURRENT_RB, currentRb != null ? currentRb : "");
         intent.putExtra(WidgetQuickInputActivity.EXTRA_TRIP_LABEL, tripLabel != null ? tripLabel : "");
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -152,97 +152,190 @@ public final class SalaryNotificationHelper {
         }
     }
 
+    /**
+     * Native Material You + Android 16 Live Update notification for an active shift:
+     * - During an active trip: live count-up chronometer + progress bar + [⏹ סיום סיבוב] [🚆 רכבת / RB] [📝 דוח]
+     * - During a break before next trip: live countdown chronometer + next trip details + [▶ התחל סיבוב] [🚆 רכבת / RB]
+     */
     public static Notification buildActiveTripNotification(Context ctx, JSONObject state) {
         ensureChannels(ctx);
 
         String shiftId = state.optString("shiftId", "");
+        String shiftLabel = state.optString("shiftLabel", "");
+        int completed = state.optInt("completedTrips", 0);
+        int total = state.optInt("totalTrips", 0);
         JSONObject active = state.optJSONObject("activeTrip");
-        String tripId = active != null ? active.optString("id", "") : "";
-        boolean isEmpty = active != null && active.optBoolean("isEmpty", false);
-        String startTime = active != null ? active.optString("startTime", "") : "";
-        String plannedEnd = active != null ? active.optString("plannedEnd", "") : "";
-        String route = active != null ? active.optString("route", "") : "";
-        String rb = active != null ? active.optString("rb", "") : "";
-        String trainNumber = active != null ? active.optString("trainNumber", "") : "";
-        long startEpochMs = active != null ? active.optLong("startEpochMs", 0L) : 0L;
+        JSONObject next = state.optJSONObject("nextTrip");
 
-        String title = (isEmpty ? "● נסיעה ריקה" : "● סיבוב פעיל")
-            + (startTime.isEmpty() ? "" : " · " + startTime);
-
-        StringBuilder sb = new StringBuilder();
-        if (!route.isEmpty()) sb.append(route);
-        if (!plannedEnd.isEmpty()) {
-            if (sb.length() > 0) sb.append(" · ");
-            sb.append("עד ").append(plannedEnd);
+        String subText = "משמרת פעילה";
+        if (!shiftLabel.isEmpty()) {
+            subText = "משמרת פעילה · " + shiftLabel;
         }
-        if (!rb.isEmpty()) {
-            if (sb.length() > 0) sb.append(" · ");
-            sb.append(rb);
-        }
-        if (!trainNumber.isEmpty()) {
-            if (sb.length() > 0) sb.append(" · ");
-            sb.append("רכבת ").append(trainNumber);
-        }
-        String body = sb.length() > 0 ? sb.toString() : "הסיבוב פעיל — לחץ לסיום או לעדכון מספר רכבת";
 
-        PendingIntent openPi = createAppActionIntent(ctx, "open-today", shiftId, tripId, 4100);
-        // Background finish — ends trip cleanly WITHOUT forcing the app open!
-        PendingIntent finishPi = createWidgetBgActionIntent(ctx, "bg-finish-trip", shiftId, tripId, "", 4102, 0);
-        // Floating train-number mini-dialog — quick entry without launching full app!
-        PendingIntent editPi = createQuickTrainDialogIntent(ctx, shiftId, tripId, trainNumber, route.isEmpty() ? title : route, 4103);
-
-        // Delete intent: restores active-trip notification automatically if swiped away on Android 14+
+        // Delete intent restores ongoing live notification automatically if dismissed on Android 14+
         Intent restoreIntent = new Intent(ctx, TripAlarmReceiver.class);
         restoreIntent.setAction(TripAlarmReceiver.ACTION_RESTORE_ACTIVE_TRIP);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
         PendingIntent deletePi = PendingIntent.getBroadcast(ctx, 4199, restoreIntent, piFlags);
 
-        long chronoBase = startEpochMs > 0
-            ? (SystemClock.elapsedRealtime() - Math.max(0L, System.currentTimeMillis() - startEpochMs))
-            : SystemClock.elapsedRealtime();
+        PendingIntent openPi = createAppActionIntent(ctx, "open-today", shiftId, active != null ? active.optString("id", "") : "", 4100);
 
-        String editBtnCompact = trainNumber.isEmpty() ? "🚆 מס׳ רכבת" : ("🚆 רכבת " + trainNumber);
-        String editBtnBig = trainNumber.isEmpty() ? "🚆 מס׳ רכבת / עריכה" : ("🚆 רכבת " + trainNumber + " · עריכה");
-
-        // Compact custom view: buttons + live timer ALWAYS visible even without expanding!
-        RemoteViews compactView = new RemoteViews(ctx.getPackageName(), R.layout.notif_active_trip_compact);
-        compactView.setTextViewText(R.id.notifTitle, title + (plannedEnd.isEmpty() ? "" : " (עד " + plannedEnd + ")"));
-        compactView.setChronometer(R.id.notifChrono, chronoBase, null, true);
-        compactView.setOnClickPendingIntent(R.id.notifFinishBtn, finishPi);
-        compactView.setOnClickPendingIntent(R.id.notifEditBtn, editPi);
-        compactView.setTextViewText(R.id.notifEditBtn, editBtnCompact);
-
-        // Expanded custom view: full route + timer + large touch buttons
-        RemoteViews expandedView = new RemoteViews(ctx.getPackageName(), R.layout.notif_active_trip_expanded);
-        expandedView.setTextViewText(R.id.notifTitle, title);
-        expandedView.setTextViewText(R.id.notifBody, body);
-        expandedView.setViewVisibility(R.id.notifBody, body.isEmpty() ? View.GONE : View.VISIBLE);
-        expandedView.setChronometer(R.id.notifChrono, chronoBase, null, true);
-        expandedView.setOnClickPendingIntent(R.id.notifFinishBtn, finishPi);
-        expandedView.setOnClickPendingIntent(R.id.notifEditBtn, editPi);
-        expandedView.setTextViewText(R.id.notifEditBtn, editBtnBig);
-
-        return new NotificationCompat.Builder(ctx, CHANNEL_ACTIVE_TRIP)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_ACTIVE_TRIP)
             .setSmallIcon(R.drawable.ic_stat_notebook)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomContentView(compactView)
-            .setCustomBigContentView(expandedView)
+            .setSubText(subText)
             .setContentIntent(openPi)
             .setDeleteIntent(deletePi)
             .setGroup(GROUP_ACTIVE_TRIP)
-            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build();
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);
+
+        // Request Android 16 Live Updates promotion (works gracefully on API 36+, safely ignored on older Android)
+        Bundle liveExtras = new Bundle();
+        liveExtras.putBoolean("android.requestPromotedOngoing", true);
+        String shortChip = "משמרת";
+
+        long now = System.currentTimeMillis();
+
+        if (active != null) {
+            String tripId = active.optString("id", "");
+            boolean isEmpty = active.optBoolean("isEmpty", false);
+            String startTime = active.optString("startTime", "");
+            String plannedEnd = active.optString("plannedEnd", "");
+            String route = active.optString("route", "");
+            String rb = active.optString("rb", "");
+            String trainNumber = active.optString("trainNumber", "");
+            long startEpochMs = active.optLong("startEpochMs", now);
+            long plannedEndEpochMs = active.optLong("plannedEndEpochMs", 0L);
+
+            String title = !route.isEmpty()
+                ? ((isEmpty ? "נסיעה ריקה · " : "● סיבוב פעיל · ") + route)
+                : (isEmpty ? "● נסיעה ריקה" : "● סיבוב פעיל");
+
+            StringBuilder line1 = new StringBuilder();
+            if (!startTime.isEmpty()) line1.append("התחיל ").append(startTime);
+            if (!plannedEnd.isEmpty()) {
+                if (line1.length() > 0) line1.append(" · ");
+                line1.append("עד ").append(plannedEnd);
+            }
+            if (!rb.isEmpty()) {
+                if (line1.length() > 0) line1.append(" · ");
+                line1.append(rb);
+            }
+            if (!trainNumber.isEmpty()) {
+                if (line1.length() > 0) line1.append(" · ");
+                line1.append("רכבת ").append(trainNumber);
+            }
+            String compactBody = line1.length() > 0 ? line1.toString() : "סיבוב פעיל במחברת";
+
+            StringBuilder bigBody = new StringBuilder(compactBody);
+            if (next != null) {
+                String nStart = next.optString("plannedStart", "");
+                String nRb = next.optString("rb", "");
+                String nRoute = next.optString("route", "");
+                bigBody.append("\nהנסיעה הבאה: ");
+                if (!nStart.isEmpty()) bigBody.append(nStart);
+                if (!nRb.isEmpty()) bigBody.append(" · ").append(nRb);
+                if (!nRoute.isEmpty()) bigBody.append(" · ").append(nRoute);
+            }
+
+            builder.setContentTitle(title)
+                .setContentText(compactBody)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(bigBody.toString()))
+                .setShowWhen(true)
+                .setWhen(startEpochMs > 0 ? startEpochMs : now)
+                .setUsesChronometer(true);
+
+            if (plannedEndEpochMs > startEpochMs && startEpochMs > 0) {
+                int totalSec = (int) Math.max(60L, (plannedEndEpochMs - startEpochMs) / 1000L);
+                int elapsedSec = (int) Math.max(0L, Math.min(totalSec, (now - startEpochMs) / 1000L));
+                builder.setProgress(totalSec, elapsedSec, false);
+            } else if (total > 0) {
+                builder.setProgress(total, Math.min(total, completed), false);
+            }
+
+            shortChip = !rb.isEmpty() ? rb : (!startTime.isEmpty() ? startTime : "פעיל");
+
+            PendingIntent finishPi = createWidgetBgActionIntent(ctx, "bg-finish-trip", shiftId, tripId, "", 4102, 0);
+            PendingIntent trainPi = createQuickTrainDialogIntent(ctx, shiftId, tripId, trainNumber, rb, title, 4103);
+            PendingIntent reportPi = createAppActionIntent(ctx, "open-report", shiftId, tripId, 4104);
+
+            String trainLabel = !trainNumber.isEmpty() ? ("🚆 " + trainNumber) : "🚆 רכבת / RB";
+            builder.addAction(0, "⏹ סיום סיבוב", finishPi)
+                .addAction(0, trainLabel, trainPi)
+                .addAction(0, "📝 דוח", reportPi);
+
+        } else if (next != null) {
+            String tripId = next.optString("id", "");
+            String plannedStart = next.optString("plannedStart", "");
+            String plannedEnd = next.optString("plannedEnd", "");
+            String route = next.optString("route", "");
+            String startPoint = next.optString("startPoint", "");
+            String rb = next.optString("rb", "");
+            String trainNumber = next.optString("trainNumber", "");
+            long nextStartMs = next.optLong("plannedStartEpochMs", 0L);
+
+            String title = !startPoint.isEmpty() ? ("הפסקה ב" + startPoint) : "הפסקה במשמרת";
+            StringBuilder line = new StringBuilder("הנסיעה הבאה: ");
+            if (!plannedStart.isEmpty()) line.append(plannedStart);
+            if (!plannedEnd.isEmpty()) line.append("–").append(plannedEnd);
+            if (!rb.isEmpty()) line.append(" · ").append(rb);
+            if (!trainNumber.isEmpty()) line.append(" · רכבת ").append(trainNumber);
+            String compactBody = line.toString();
+
+            StringBuilder bigBody = new StringBuilder(compactBody);
+            if (!route.isEmpty()) bigBody.append("\n").append(route);
+            if (total > 0) bigBody.append(" · בוצעו ").append(completed).append(" מתוך ").append(total);
+
+            builder.setContentTitle(title)
+                .setContentText(compactBody)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(bigBody.toString()));
+
+            if (nextStartMs > now) {
+                builder.setShowWhen(true)
+                    .setWhen(nextStartMs)
+                    .setUsesChronometer(true)
+                    .setChronometerCountDown(true);
+            } else {
+                builder.setShowWhen(false);
+            }
+
+            if (total > 0) {
+                builder.setProgress(total, Math.min(total, completed), false);
+            }
+
+            shortChip = !plannedStart.isEmpty() ? ("הבא " + plannedStart) : "הפסקה";
+
+            PendingIntent startPi = createWidgetBgActionIntent(ctx, "bg-start-trip", shiftId, tripId, "", 4105, 0);
+            PendingIntent trainPi = createQuickTrainDialogIntent(
+                ctx, shiftId, tripId, trainNumber, rb, !route.isEmpty() ? route : title, 4106
+            );
+
+            String trainLabel = !trainNumber.isEmpty() ? ("🚆 " + trainNumber) : "🚆 רכבת / RB";
+            builder.addAction(0, "▶ הפעלת סיבוב", startPi)
+                .addAction(0, trainLabel, trainPi);
+        }
+
+        if (shortChip != null && !shortChip.isEmpty()) {
+            liveExtras.putString("android.shortCriticalText", shortChip);
+        }
+        builder.addExtras(liveExtras);
+
+        Notification notif = builder.build();
+        // Best-effort Android 16 shortCriticalText reflection if running on API 36+
+        try {
+            if (Build.VERSION.SDK_INT >= 36 && notif.extras != null) {
+                notif.extras.putBoolean("android.requestPromotedOngoing", true);
+                notif.extras.putCharSequence("android.shortCriticalText", shortChip);
+            }
+        } catch (Throwable ignored) {}
+        return notif;
     }
 
     public static void postDispatcherImportNotification(Context ctx, String sender, String text) {

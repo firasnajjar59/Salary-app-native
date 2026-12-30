@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tileRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_tile_bg_salary"
+    android:gravity="top|start"
+    android:layoutDirection="rtl"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <!-- Top Label -->
+    <TextView
+        android:id="@+id/tileLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="שכר מצטבר החודש"
+        android:textColor="@color/tile_salary_label"
+        android:textSize="12.5sp"
+        android:textStyle="bold" />
+
+    <!-- Big Metric Value OR Live Chronometer -->
+    <TextView
+        android:id="@+id/tileBigValue"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="₪0"
+        android:textColor="@color/widget_text_primary"
+        android:textSize="23sp"
+        android:textStyle="bold" />
+
+    <Chronometer
+        android:id="@+id/tileBigChrono"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textColor="@color/widget_text_primary"
+        android:textSize="23sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Optional Mid Line (Shift times or RB + Time) -->
+    <TextView
+        android:id="@+id/tileMidLine"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text=""
+        android:textColor="@color/widget_text_primary"
+        android:textSize="13.5sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Optional Horizontal Progress Bar -->
+    <ProgressBar
+        android:id="@+id/tileProgress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="5dp"
+        android:layout_marginTop="10dp"
+        android:max="100"
+        android:progress="0"
+        android:visibility="gone" />
+
+    <!-- Optional Subtle Divider -->
+    <ImageView
+        android:id="@+id/tileDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:background="@color/tile_divider"
+        android:contentDescription=""
+        android:visibility="gone" />
+
+    <!-- Footer Subtitle -->
+    <TextView
+        android:id="@+id/tileFooter"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text=""
+        android:textColor="@color/widget_text_secondary"
+        android:textSize="12sp" />
+</LinearLayout>

@@ -14,13 +14,16 @@ import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
+import org.json.JSONObject;
+
 /**
- * Ultra-light translucent dialog Activity launched ONLY when tapping "🚆 מס׳ רכבת"
+ * Ultra-light translucent dialog Activity launched ONLY when tapping "🚆 רכבת / RB"
  * from the home screen widget or notification. Floats right above the home screen
  * in an isolated task (taskAffinity="") so it NEVER opens or brings MainActivity forward.
  */
 public class WidgetQuickInputActivity extends AppCompatActivity {
     public static final String EXTRA_CURRENT_TRAIN = "widget_current_train";
+    public static final String EXTRA_CURRENT_RB = "widget_current_rb";
     public static final String EXTRA_TRIP_LABEL = "widget_trip_label";
 
     @Override
@@ -31,6 +34,7 @@ public class WidgetQuickInputActivity extends AppCompatActivity {
         final String shiftId = intent != null ? intent.getStringExtra(SalaryNotificationHelper.EXTRA_SHIFT_ID) : "";
         final String tripId = intent != null ? intent.getStringExtra(SalaryNotificationHelper.EXTRA_TRIP_ID) : "";
         final String currentTrain = intent != null ? intent.getStringExtra(EXTRA_CURRENT_TRAIN) : "";
+        final String currentRb = intent != null ? intent.getStringExtra(EXTRA_CURRENT_RB) : "";
         final String tripLabel = intent != null ? intent.getStringExtra(EXTRA_TRIP_LABEL) : "";
 
         float dp = getResources().getDisplayMetrics().density;
@@ -38,7 +42,7 @@ public class WidgetQuickInputActivity extends AppCompatActivity {
         container.setOrientation(LinearLayout.VERTICAL);
         container.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         int padH = Math.round(20 * dp);
-        int padV = Math.round(12 * dp);
+        int padV = Math.round(10 * dp);
         container.setPadding(padH, padV, padH, Math.round(4 * dp));
 
         if (tripLabel != null && !tripLabel.trim().isEmpty()) {
@@ -50,28 +54,64 @@ public class WidgetQuickInputActivity extends AppCompatActivity {
             container.addView(sub);
         }
 
-        final EditText input = new EditText(this);
-        input.setHint("הזן מספר רכבת (למשל 2045)");
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_NORMAL);
-        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        input.setGravity(Gravity.CENTER_HORIZONTAL);
-        input.setTextSize(18f);
+        // Field 1: Train Number
+        TextView trainLbl = new TextView(this);
+        trainLbl.setText("מספר רכבת");
+        trainLbl.setTextSize(12.5f);
+        trainLbl.setAlpha(0.85f);
+        container.addView(trainLbl);
+
+        final EditText trainInput = new EditText(this);
+        trainInput.setHint("למשל 2045");
+        trainInput.setSingleLine(true);
+        trainInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_NORMAL);
+        trainInput.setImeOptions(EditorInfo.IME_ACTION_NEXT);
+        trainInput.setGravity(Gravity.CENTER_HORIZONTAL);
+        trainInput.setTextSize(18f);
         if (currentTrain != null && !currentTrain.trim().isEmpty()) {
-            input.setText(currentTrain.trim());
-            input.setSelection(input.getText().length());
+            trainInput.setText(currentTrain.trim());
+            trainInput.setSelection(trainInput.getText().length());
         }
-        container.addView(input);
+        container.addView(trainInput);
+
+        // Field 2: RB Number
+        TextView rbLbl = new TextView(this);
+        rbLbl.setText("מספר RB");
+        rbLbl.setTextSize(12.5f);
+        rbLbl.setAlpha(0.85f);
+        rbLbl.setPadding(0, Math.round(10 * dp), 0, 0);
+        container.addView(rbLbl);
+
+        final EditText rbInput = new EditText(this);
+        rbInput.setHint("למשל RB142 או 142");
+        rbInput.setSingleLine(true);
+        rbInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        rbInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        rbInput.setGravity(Gravity.CENTER_HORIZONTAL);
+        rbInput.setTextSize(17f);
+        if (currentRb != null && !currentRb.trim().isEmpty()) {
+            rbInput.setText(currentRb.trim());
+            rbInput.setSelection(rbInput.getText().length());
+        }
+        container.addView(rbInput);
+
+        final Runnable saveAndFinish = () -> {
+            String trainVal = trainInput.getText() != null ? trainInput.getText().toString().trim() : "";
+            String rbVal = rbInput.getText() != null ? rbInput.getText().toString().trim() : "";
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("trainNumber", trainVal);
+                payload.put("rb", rbVal);
+                SalaryStateStore.applyBackgroundAction(this, "bg-set-trip-meta", shiftId, tripId, payload.toString());
+            } catch (Exception ignored) {}
+            finish();
+            overridePendingTransition(0, 0);
+        };
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-            .setTitle("🚆 מספר רכבת")
+            .setTitle("🚆 מספר רכבת ו־RB")
             .setView(container)
-            .setPositiveButton("שמור", (d, w) -> {
-                String val = input.getText() != null ? input.getText().toString().trim() : "";
-                SalaryStateStore.applyBackgroundAction(this, "bg-set-train", shiftId, tripId, val);
-                finish();
-                overridePendingTransition(0, 0);
-            })
+            .setPositiveButton("שמור", (d, w) -> saveAndFinish.run())
             .setNegativeButton("ביטול", (d, w) -> {
                 finish();
                 overridePendingTransition(0, 0);
@@ -81,22 +121,24 @@ public class WidgetQuickInputActivity extends AppCompatActivity {
                 overridePendingTransition(0, 0);
             });
 
-        if (currentTrain != null && !currentTrain.trim().isEmpty()) {
+        if ((currentTrain != null && !currentTrain.trim().isEmpty()) || (currentRb != null && !currentRb.trim().isEmpty())) {
             builder.setNeutralButton("נקה", (d, w) -> {
-                SalaryStateStore.applyBackgroundAction(this, "bg-set-train", shiftId, tripId, "");
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("trainNumber", "");
+                    payload.put("rb", "");
+                    SalaryStateStore.applyBackgroundAction(this, "bg-set-trip-meta", shiftId, tripId, payload.toString());
+                } catch (Exception ignored) {}
                 finish();
                 overridePendingTransition(0, 0);
             });
         }
 
         final AlertDialog dialog = builder.create();
-        input.setOnEditorActionListener((v, actionId, event) -> {
+        rbInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
-                String val = input.getText() != null ? input.getText().toString().trim() : "";
-                SalaryStateStore.applyBackgroundAction(this, "bg-set-train", shiftId, tripId, val);
                 dialog.dismiss();
-                finish();
-                overridePendingTransition(0, 0);
+                saveAndFinish.run();
                 return true;
             }
             return false;
@@ -106,6 +148,6 @@ public class WidgetQuickInputActivity extends AppCompatActivity {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         }
         dialog.show();
-        input.requestFocus();
+        trainInput.requestFocus();
     }
 }

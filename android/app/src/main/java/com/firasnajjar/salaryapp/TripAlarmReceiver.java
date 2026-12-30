@@ -30,7 +30,7 @@ public class TripAlarmReceiver extends BroadcastReceiver {
 
         if (ACTION_RESTORE_ACTIVE_TRIP.equals(action)) {
             JSONObject liveState = SalaryStateStore.loadLiveState(ctx);
-            if (liveState.optJSONObject("activeTrip") != null && liveState.optBoolean("activeTripNotifEnabled", true)) {
+            if (ActiveTripForegroundService.shouldRunForState(liveState)) {
                 ActiveTripForegroundService.syncWithState(ctx, liveState);
             }
             return;
@@ -43,6 +43,7 @@ public class TripAlarmReceiver extends BroadcastReceiver {
             JSONObject liveState = SalaryStateStore.loadLiveState(ctx);
             ActiveTripForegroundService.syncWithState(ctx, liveState);
             LiveShiftWidgetProvider.updateAllWidgets(ctx);
+            MahberetTileWidgetProvider.updateAllWidgets(ctx);
             return;
         }
 
@@ -92,10 +93,10 @@ public class TripAlarmReceiver extends BroadcastReceiver {
                 ctx, "bg-start-trip", shiftId, tripId, "", notifId + 1, notifId
             );
             PendingIntent editPi = SalaryNotificationHelper.createQuickTrainDialogIntent(
-                ctx, shiftId, tripId, "", body.isEmpty() ? title : body, notifId + 2
+                ctx, shiftId, tripId, "", "", body.isEmpty() ? title : body, notifId + 2
             );
-            builder.addAction(0, "▶ התחל סיבוב", startPi);
-            builder.addAction(0, "🚆 מס׳ רכבת", editPi);
+            builder.addAction(0, "▶ הפעלת סיבוב", startPi);
+            builder.addAction(0, "🚆 רכבת / RB", editPi);
         }
 
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);

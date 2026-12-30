@@ -3,6 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -104,6 +105,30 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/live_shift_widget_info" />
+        </receiver>
+
+        <!-- Configurable 2x2 Material You Summary Tile Widget -->
+        <activity
+            android:name=".WidgetTileConfigActivity"
+            android:theme="@style/AppTheme.TranslucentDialog"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".MahberetTileWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_tile_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mahberet_tile_widget_info" />
         </receiver>
 
         <provider

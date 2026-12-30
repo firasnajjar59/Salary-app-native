@@ -387,8 +387,17 @@ public final class SalaryStateStore {
                 enqueueWidgetMutation(ctx, mut);
                 changed = true;
 
-            } else if ("bg-set-train".equals(bgAction)) {
-                String trainNo = value != null ? value.trim() : "";
+            } else if ("bg-set-train".equals(bgAction) || "bg-set-trip-meta".equals(bgAction)) {
+                String trainNo = "";
+                String rbVal = null; // null = keep existing when using legacy bg-set-train
+                if ("bg-set-trip-meta".equals(bgAction) && value != null && value.trim().startsWith("{")) {
+                    JSONObject payload = new JSONObject(value);
+                    trainNo = payload.optString("trainNumber", "").trim();
+                    rbVal = payload.optString("rb", "").trim();
+                } else {
+                    trainNo = value != null ? value.trim() : "";
+                }
+
                 String resolvedTripId = reqTripId != null ? reqTripId : "";
                 JSONObject active = state.optJSONObject("activeTrip");
                 JSONObject next = state.optJSONObject("nextTrip");
@@ -396,10 +405,12 @@ public final class SalaryStateStore {
                 if (active != null && (resolvedTripId.isEmpty() || resolvedTripId.equals(active.optString("id", "")))) {
                     resolvedTripId = active.optString("id", resolvedTripId);
                     active.put("trainNumber", trainNo);
+                    if (rbVal != null) active.put("rb", rbVal);
                     state.put("activeTrip", active);
                 } else if (next != null && (resolvedTripId.isEmpty() || resolvedTripId.equals(next.optString("id", "")))) {
                     resolvedTripId = next.optString("id", resolvedTripId);
                     next.put("trainNumber", trainNo);
+                    if (rbVal != null) next.put("rb", rbVal);
                     state.put("nextTrip", next);
                 }
 
@@ -409,6 +420,7 @@ public final class SalaryStateStore {
                         JSONObject u = upcoming.optJSONObject(i);
                         if (u != null && resolvedTripId.equals(u.optString("id", ""))) {
                             u.put("trainNumber", trainNo);
+                            if (rbVal != null) u.put("rb", rbVal);
                         }
                     }
                     state.put("upcomingTrips", upcoming);
@@ -417,10 +429,11 @@ public final class SalaryStateStore {
                 if (!resolvedTripId.isEmpty()) {
                     saveLiveState(ctx, state);
                     JSONObject mut = new JSONObject();
-                    mut.put("type", "set-train-number");
+                    mut.put("type", rbVal != null ? "set-trip-meta" : "set-train-number");
                     mut.put("shiftId", shiftId);
                     mut.put("tripId", resolvedTripId);
                     mut.put("trainNumber", trainNo);
+                    if (rbVal != null) mut.put("rb", rbVal);
                     enqueueWidgetMutation(ctx, mut);
                     changed = true;
                 }
@@ -461,10 +474,28 @@ public final class SalaryStateStore {
         if (changed) {
             ActiveTripForegroundService.syncWithState(ctx, state);
             LiveShiftWidgetProvider.updateAllWidgets(ctx);
+            MahberetTileWidgetProvider.updateAllWidgets(ctx);
             SalaryNativePlugin.triggerQuickWidgetHaptic(ctx);
             SalaryNativePlugin.notifyWidgetMutationAvailable();
         }
         return changed;
+    }
+
+    public static void setTileWidgetMode(Context ctx, int widgetId, String mode) {
+        if (ctx == null || widgetId <= 0) return;
+        String safe = (mode != null && !mode.trim().isEmpty()) ? mode.trim() : "monthly_salary";
+        prefs(ctx).edit().putString("tile_widget_mode_" + widgetId, safe).apply();
+    }
+
+    public static String getTileWidgetMode(Context ctx, int widgetId) {
+        if (ctx == null || widgetId <= 0) return "monthly_salary";
+        String m = prefs(ctx).getString("tile_widget_mode_" + widgetId, "monthly_salary");
+        return (m != null && !m.trim().isEmpty()) ? m.trim() : "monthly_salary";
+    }
+
+    public static void removeTileWidgetMode(Context ctx, int widgetId) {
+        if (ctx == null || widgetId <= 0) return;
+        prefs(ctx).edit().remove("tile_widget_mode_" + widgetId).apply();
     }
 
     public static void recordPreTripNotifId(Context ctx, int notifId) {

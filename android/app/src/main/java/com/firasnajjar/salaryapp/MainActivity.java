@@ -8,6 +8,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -18,6 +19,7 @@ import java.io.InputStream;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        try { WebView.enableSlowWholeDocumentDraw(); } catch (Throwable ignored) {}
         SalaryNativePlugin.verifyOrRollbackOtaBeforeBoot(this);
         registerPlugin(SalaryNativePlugin.class);
         super.onCreate(savedInstanceState);

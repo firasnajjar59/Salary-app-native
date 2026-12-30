@@ -157,6 +157,33 @@ public class SalaryNativePlugin extends Plugin {
         inst.notifyListeners("hostWindowFocused", new JSObject());
     }
 
+    public static void notifyWidgetMutationAvailable() {
+        SalaryNativePlugin inst = activeInstance;
+        if (inst == null) return;
+        inst.notifyListeners("widgetMutationAvailable", new JSObject());
+    }
+
+    public static void triggerQuickWidgetHaptic(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Vibrator vib;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                vib = vm != null ? vm.getDefaultVibrator() : null;
+            } else {
+                vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vib == null || !vib.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib.vibrate(VibrationEffect.createOneShot(14L, 55));
+            } else {
+                vib.vibrate(14L);
+            }
+        } catch (Exception ignored) {}
+    }
+
     /**
      * Dispatches action directly to JS if listener is active.
      * Returns true when delivered immediately so MainActivity doesn't also queue a duplicate pending action.
@@ -751,6 +778,11 @@ public class SalaryNativePlugin extends Plugin {
     @PluginMethod
     public void syncLiveState(PluginCall call) {
         Context ctx = getContext();
+        // Never overwrite native liveState with stale JS data while unconsumed widget mutations are pending!
+        if (SalaryStateStore.hasPendingWidgetMutations(ctx)) {
+            call.resolve();
+            return;
+        }
         JSONObject state = call.getData();
         SalaryStateStore.saveLiveState(ctx, state);
         if (state != null && state.optJSONObject("activeTrip") != null) {
@@ -759,6 +791,21 @@ public class SalaryNativePlugin extends Plugin {
         ActiveTripForegroundService.syncWithState(ctx, state);
         LiveShiftWidgetProvider.updateAllWidgets(ctx);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void consumeWidgetMutations(PluginCall call) {
+        JSONArray muts = SalaryStateStore.consumeWidgetMutations(getContext());
+        JSObject ret = new JSObject();
+        JSArray jsArr = new JSArray();
+        if (muts != null) {
+            for (int i = 0; i < muts.length(); i++) {
+                JSONObject obj = muts.optJSONObject(i);
+                if (obj != null) jsArr.put(obj);
+            }
+        }
+        ret.put("mutations", jsArr);
+        call.resolve(ret);
     }
 
     @PluginMethod

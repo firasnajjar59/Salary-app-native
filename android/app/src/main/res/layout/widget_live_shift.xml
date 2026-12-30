@@ -6,18 +6,19 @@
     android:background="@drawable/widget_bg"
     android:layoutDirection="rtl"
     android:orientation="vertical"
-    android:padding="13dp">
+    android:padding="12dp">
 
-    <!-- Header Row -->
+    <!-- Header Row (tap header to open Mahberet Live Shift) -->
     <LinearLayout
+        android:id="@+id/widgetHeaderRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="19dp"
+            android:layout_height="19dp"
             android:contentDescription="מחברת"
             android:src="@drawable/ic_stat_notebook"
             android:tint="@color/widget_icon_tint" />
@@ -27,13 +28,13 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="7dp"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="מחברת · משמרת חי"
             android:textColor="@color/widget_text_primary"
-            android:textSize="13.5sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
@@ -42,78 +43,106 @@
             android:layout_height="wrap_content"
             android:text=""
             android:textColor="@color/widget_text_secondary"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Status Badge + Live Chronometer -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/widgetStatusBadge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@drawable/widget_badge_idle"
-            android:paddingStart="9dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="9dp"
-            android:paddingBottom="3dp"
-            android:text="משמרת היום"
-            android:textColor="@color/widget_badge_idle_text"
             android:textSize="11sp"
             android:textStyle="bold" />
 
-        <Chronometer
-            android:id="@+id/widgetChronometer"
+        <TextView
+            android:id="@+id/widgetOpenArrow"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:textColor="@color/widget_chrono_text"
+            android:layout_marginStart="6dp"
+            android:text="↗"
+            android:textColor="@color/widget_text_secondary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Status + Route Info Area (tap to open Mahberet) -->
+    <LinearLayout
+        android:id="@+id/widgetInfoArea"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dp"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widgetStatusBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/widget_badge_idle"
+                android:paddingStart="9dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="2dp"
+                android:text="משמרת היום"
+                android:textColor="@color/widget_badge_idle_text"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <Chronometer
+                android:id="@+id/widgetChronometer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:textColor="@color/widget_chrono_text"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widgetRouteText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="לא הוזנה משמרת להיום"
+            android:textColor="@color/widget_text_primary"
             android:textSize="14sp"
-            android:textStyle="bold"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widgetMetaText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="פתח את מחברת להוספת משמרת"
+            android:textColor="@color/widget_text_secondary"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/widgetNextUpText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text=""
+            android:textColor="@color/widget_text_secondary"
+            android:textSize="11sp"
             android:visibility="gone" />
     </LinearLayout>
 
-    <!-- Route & Meta -->
-    <TextView
-        android:id="@+id/widgetRouteText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="לא הוזנה משמרת להיום"
-        android:textColor="@color/widget_text_primary"
-        android:textSize="14.5sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/widgetMetaText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="פתח את מחברת להוספת משמרת"
-        android:textColor="@color/widget_text_secondary"
-        android:textSize="11.5sp" />
-
-    <!-- Direct Action Buttons -->
+    <!-- Primary Live Controls (100% background — NEVER launches full app!) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="9dp"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/widgetPrimaryBtn"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="37dp"
             android:layout_weight="1.25"
             android:background="@drawable/widget_btn_primary"
             android:gravity="center"
@@ -128,8 +157,8 @@
         <TextView
             android:id="@+id/widgetSecondaryBtn"
             android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="37dp"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
             android:background="@drawable/widget_btn_secondary"
             android:gravity="center"
@@ -139,6 +168,66 @@
             android:text="🚆 מס׳ רכבת"
             android:textColor="@color/widget_btn_sec_text"
             android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Quick Shift Extras Bar (1-tap background toggles: Half Loop / Full Loop / Night Lines) -->
+    <LinearLayout
+        android:id="@+id/widgetExtrasRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dp"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/widgetChipHalfLoop"
+            android:layout_width="0dp"
+            android:layout_height="30dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_chip_off"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="חצי סיבוב"
+            android:textColor="@color/widget_btn_sec_text"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widgetChipFullLoop"
+            android:layout_width="0dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_chip_off"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="סיבוב מלא"
+            android:textColor="@color/widget_btn_sec_text"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widgetChipNightLine"
+            android:layout_width="0dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1.05"
+            android:background="@drawable/widget_chip_off"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="🌙 לילה"
+            android:textColor="@color/widget_btn_sec_text"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

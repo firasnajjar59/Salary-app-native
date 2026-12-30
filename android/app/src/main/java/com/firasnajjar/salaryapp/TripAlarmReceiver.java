@@ -88,11 +88,11 @@ public class TripAlarmReceiver extends BroadcastReceiver {
 
         if ("pre-trip".equals(kind) && shiftId != null && !shiftId.isEmpty() && tripId != null && !tripId.isEmpty()) {
             SalaryStateStore.recordPreTripNotifId(ctx, notifId);
-            PendingIntent startPi = SalaryNotificationHelper.createAppActionIntent(
-                ctx, "start-trip", shiftId, tripId, notifId + 1, notifId
+            PendingIntent startPi = SalaryNotificationHelper.createWidgetBgActionIntent(
+                ctx, "bg-start-trip", shiftId, tripId, "", notifId + 1, notifId
             );
-            PendingIntent editPi = SalaryNotificationHelper.createAppActionIntent(
-                ctx, "edit-trip", shiftId, tripId, notifId + 2, notifId
+            PendingIntent editPi = SalaryNotificationHelper.createQuickTrainDialogIntent(
+                ctx, shiftId, tripId, "", body.isEmpty() ? title : body, notifId + 2
             );
             builder.addAction(0, "▶ התחל סיבוב", startPi);
             builder.addAction(0, "🚆 מס׳ רכבת", editPi);

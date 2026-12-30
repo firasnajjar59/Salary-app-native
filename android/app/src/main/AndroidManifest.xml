@@ -84,6 +84,14 @@
             </intent-filter>
         </receiver>
 
+        <!-- Floating mini-dialog for widget/notification train number entry (never opens MainActivity) -->
+        <activity
+            android:name=".WidgetQuickInputActivity"
+            android:theme="@style/AppTheme.TranslucentDialog"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="false" />
+
         <!-- Live Shift Home Screen Widget -->
         <receiver
             android:name=".LiveShiftWidgetProvider"
@@ -91,6 +99,7 @@
             android:label="@string/widget_live_shift_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.firasnajjar.salaryapp.WIDGET_BG_ACTION" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

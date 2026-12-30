@@ -20,6 +20,8 @@ public final class SalaryStateStore {
     private static final String KEY_DISPATCHER_SENDER_FILTER = "dispatcher_sender_filter";
     private static final String KEY_PENDING_DISPATCHER_MSG = "pending_dispatcher_msg_json";
     private static final String KEY_DISPATCHER_SEEN_HASHES = "dispatcher_seen_hashes_json";
+    private static final String KEY_WIDGET_MUTATIONS = "widget_mutations_json";
+    private static final Object MUTATION_LOCK = new Object();
 
     private SalaryStateStore() {}
 
@@ -191,6 +193,278 @@ public final class SalaryStateStore {
             cleaned.put(hash, now);
             p.edit().putString(KEY_DISPATCHER_SEEN_HASHES, cleaned.toString()).apply();
         } catch (Exception ignored) {}
+    }
+
+    public static void enqueueWidgetMutation(Context ctx, JSONObject mut) {
+        if (ctx == null || mut == null) return;
+        synchronized (MUTATION_LOCK) {
+            try {
+                SharedPreferences p = prefs(ctx);
+                String raw = p.getString(KEY_WIDGET_MUTATIONS, "[]");
+                JSONArray arr = new JSONArray(raw != null ? raw : "[]");
+                long now = System.currentTimeMillis();
+                long cutoff = now - (7L * 24L * 60L * 60L * 1000L);
+                JSONArray cleaned = new JSONArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item != null && item.optLong("ts", now) >= cutoff) {
+                        cleaned.put(item);
+                    }
+                }
+                if (!mut.has("ts")) mut.put("ts", now);
+                if (!mut.has("id")) mut.put("id", "wm_" + now + "_" + cleaned.length());
+                cleaned.put(mut);
+                while (cleaned.length() > 100) {
+                    JSONArray trimmed = new JSONArray();
+                    for (int i = 1; i < cleaned.length(); i++) trimmed.put(cleaned.opt(i));
+                    cleaned = trimmed;
+                }
+                p.edit().putString(KEY_WIDGET_MUTATIONS, cleaned.toString()).apply();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static boolean hasPendingWidgetMutations(Context ctx) {
+        if (ctx == null) return false;
+        synchronized (MUTATION_LOCK) {
+            try {
+                String raw = prefs(ctx).getString(KEY_WIDGET_MUTATIONS, "[]");
+                JSONArray arr = new JSONArray(raw != null ? raw : "[]");
+                return arr.length() > 0;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+    }
+
+    public static JSONArray consumeWidgetMutations(Context ctx) {
+        if (ctx == null) return new JSONArray();
+        synchronized (MUTATION_LOCK) {
+            try {
+                SharedPreferences p = prefs(ctx);
+                String raw = p.getString(KEY_WIDGET_MUTATIONS, "[]");
+                p.edit().remove(KEY_WIDGET_MUTATIONS).apply();
+                return new JSONArray(raw != null ? raw : "[]");
+            } catch (Exception e) {
+                return new JSONArray();
+            }
+        }
+    }
+
+    private static String currentLocalHm() {
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US);
+        return fmt.format(new java.util.Date());
+    }
+
+    /**
+     * Executes a live shift widget/notification action 100% in the background without opening MainActivity.
+     * Mutates local native liveState immediately, queues a durable mutation for JS localStorage sync,
+     * refreshes the active-trip notification + all home screen widgets, and fires gentle haptic feedback.
+     */
+    public static boolean applyBackgroundAction(Context ctx, String bgAction, String reqShiftId, String reqTripId, String value) {
+        if (ctx == null || bgAction == null || bgAction.isEmpty()) return false;
+        JSONObject state = loadLiveState(ctx);
+        if (!state.optBoolean("hasShift", false)) return false;
+
+        String shiftId = state.optString("shiftId", "");
+        if (shiftId.isEmpty() && reqShiftId != null) shiftId = reqShiftId;
+        if (shiftId.isEmpty()) return false;
+
+        long nowMs = System.currentTimeMillis();
+        String nowHm = currentLocalHm();
+        boolean changed = false;
+
+        try {
+            if ("bg-start-trip".equals(bgAction) || "bg-start-free-trip".equals(bgAction)) {
+                JSONObject existingActive = state.optJSONObject("activeTrip");
+                if (existingActive != null) {
+                    // Already running a trip — refresh widget/notification without clobbering or popping alerts
+                    ActiveTripForegroundService.syncWithState(ctx, state);
+                    LiveShiftWidgetProvider.updateAllWidgets(ctx);
+                    return false;
+                }
+
+                JSONArray upcoming = state.optJSONArray("upcomingTrips");
+                if (upcoming == null) upcoming = new JSONArray();
+                JSONObject chosen = null;
+                int chosenIdx = -1;
+
+                if ("bg-start-trip".equals(bgAction)) {
+                    if (reqTripId != null && !reqTripId.isEmpty()) {
+                        for (int i = 0; i < upcoming.length(); i++) {
+                            JSONObject u = upcoming.optJSONObject(i);
+                            if (u != null && reqTripId.equals(u.optString("id", ""))) {
+                                chosen = u;
+                                chosenIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (chosen == null && upcoming.length() > 0) {
+                        chosen = upcoming.optJSONObject(0);
+                        chosenIdx = 0;
+                    }
+                    if (chosen == null) {
+                        JSONObject nextFallback = state.optJSONObject("nextTrip");
+                        if (nextFallback != null) chosen = nextFallback;
+                    }
+                }
+
+                boolean isFree = (chosen == null);
+                String resolvedTripId;
+                JSONObject activeObj;
+                if (!isFree) {
+                    resolvedTripId = chosen.optString("id", "");
+                    activeObj = new JSONObject(chosen.toString());
+                    activeObj.put("startTime", nowHm);
+                    activeObj.put("startEpochMs", nowMs);
+
+                    JSONArray remaining = new JSONArray();
+                    for (int i = 0; i < upcoming.length(); i++) {
+                        if (i == chosenIdx) continue;
+                        JSONObject u = upcoming.optJSONObject(i);
+                        if (u != null && !resolvedTripId.equals(u.optString("id", ""))) {
+                            remaining.put(u);
+                        }
+                    }
+                    state.put("upcomingTrips", remaining);
+                    state.put("nextTrip", remaining.length() > 0 ? remaining.optJSONObject(0) : JSONObject.NULL);
+                } else {
+                    resolvedTripId = "wt_" + nowMs;
+                    activeObj = new JSONObject();
+                    activeObj.put("id", resolvedTripId);
+                    activeObj.put("startTime", nowHm);
+                    activeObj.put("startEpochMs", nowMs);
+                    activeObj.put("plannedStart", "");
+                    activeObj.put("plannedEnd", "");
+                    activeObj.put("route", "סיבוב חופשי");
+                    activeObj.put("rb", "");
+                    activeObj.put("trainNumber", "");
+                    activeObj.put("isEmpty", false);
+                    state.put("totalTrips", state.optInt("totalTrips", 0) + 1);
+                }
+
+                state.put("activeTrip", activeObj);
+                saveLiveState(ctx, state);
+
+                JSONObject mut = new JSONObject();
+                mut.put("type", "start-trip");
+                mut.put("shiftId", shiftId);
+                mut.put("tripId", resolvedTripId);
+                mut.put("timeHm", nowHm);
+                mut.put("epochMs", nowMs);
+                mut.put("isFree", isFree);
+                enqueueWidgetMutation(ctx, mut);
+
+                SalaryNotificationHelper.cancelAllPreTripNotifications(ctx);
+                changed = true;
+
+            } else if ("bg-finish-trip".equals(bgAction)) {
+                JSONObject active = state.optJSONObject("activeTrip");
+                if (active == null) {
+                    ActiveTripForegroundService.syncWithState(ctx, state);
+                    LiveShiftWidgetProvider.updateAllWidgets(ctx);
+                    return false;
+                }
+                String resolvedTripId = active.optString("id", reqTripId != null ? reqTripId : "");
+                state.put("activeTrip", JSONObject.NULL);
+                state.put("completedTrips", state.optInt("completedTrips", 0) + 1);
+
+                JSONArray upcoming = state.optJSONArray("upcomingTrips");
+                if (upcoming != null && upcoming.length() > 0) {
+                    state.put("nextTrip", upcoming.optJSONObject(0));
+                } else {
+                    state.put("nextTrip", JSONObject.NULL);
+                }
+                saveLiveState(ctx, state);
+
+                JSONObject mut = new JSONObject();
+                mut.put("type", "finish-trip");
+                mut.put("shiftId", shiftId);
+                mut.put("tripId", resolvedTripId);
+                mut.put("timeHm", nowHm);
+                mut.put("epochMs", nowMs);
+                enqueueWidgetMutation(ctx, mut);
+                changed = true;
+
+            } else if ("bg-set-train".equals(bgAction)) {
+                String trainNo = value != null ? value.trim() : "";
+                String resolvedTripId = reqTripId != null ? reqTripId : "";
+                JSONObject active = state.optJSONObject("activeTrip");
+                JSONObject next = state.optJSONObject("nextTrip");
+
+                if (active != null && (resolvedTripId.isEmpty() || resolvedTripId.equals(active.optString("id", "")))) {
+                    resolvedTripId = active.optString("id", resolvedTripId);
+                    active.put("trainNumber", trainNo);
+                    state.put("activeTrip", active);
+                } else if (next != null && (resolvedTripId.isEmpty() || resolvedTripId.equals(next.optString("id", "")))) {
+                    resolvedTripId = next.optString("id", resolvedTripId);
+                    next.put("trainNumber", trainNo);
+                    state.put("nextTrip", next);
+                }
+
+                JSONArray upcoming = state.optJSONArray("upcomingTrips");
+                if (upcoming != null && !resolvedTripId.isEmpty()) {
+                    for (int i = 0; i < upcoming.length(); i++) {
+                        JSONObject u = upcoming.optJSONObject(i);
+                        if (u != null && resolvedTripId.equals(u.optString("id", ""))) {
+                            u.put("trainNumber", trainNo);
+                        }
+                    }
+                    state.put("upcomingTrips", upcoming);
+                }
+
+                if (!resolvedTripId.isEmpty()) {
+                    saveLiveState(ctx, state);
+                    JSONObject mut = new JSONObject();
+                    mut.put("type", "set-train-number");
+                    mut.put("shiftId", shiftId);
+                    mut.put("tripId", resolvedTripId);
+                    mut.put("trainNumber", trainNo);
+                    enqueueWidgetMutation(ctx, mut);
+                    changed = true;
+                }
+
+            } else if ("bg-toggle-extra-loop".equals(bgAction)) {
+                String target = ("half".equals(value) || "full".equals(value)) ? value : "full";
+                String cur = state.optString("extraLoopType", "none");
+                String nextVal = target.equals(cur) ? "none" : target;
+                state.put("extraLoopType", nextVal);
+                saveLiveState(ctx, state);
+
+                JSONObject mut = new JSONObject();
+                mut.put("type", "set-extra-loop");
+                mut.put("shiftId", shiftId);
+                mut.put("value", nextVal);
+                enqueueWidgetMutation(ctx, mut);
+                changed = true;
+
+            } else if ("bg-cycle-night-line".equals(bgAction)) {
+                String cur = state.optString("nightLineType", "none");
+                String nextVal;
+                if ("none".equals(cur) || cur.isEmpty()) nextVal = "to2";
+                else if ("to2".equals(cur)) nextVal = "to3";
+                else if ("to3".equals(cur)) nextVal = "over3";
+                else nextVal = "none";
+                state.put("nightLineType", nextVal);
+                saveLiveState(ctx, state);
+
+                JSONObject mut = new JSONObject();
+                mut.put("type", "set-night-line");
+                mut.put("shiftId", shiftId);
+                mut.put("value", nextVal);
+                enqueueWidgetMutation(ctx, mut);
+                changed = true;
+            }
+        } catch (Exception ignored) {}
+
+        if (changed) {
+            ActiveTripForegroundService.syncWithState(ctx, state);
+            LiveShiftWidgetProvider.updateAllWidgets(ctx);
+            SalaryNativePlugin.triggerQuickWidgetHaptic(ctx);
+            SalaryNativePlugin.notifyWidgetMutationAvailable();
+        }
+        return changed;
     }
 
     public static void recordPreTripNotifId(Context ctx, int notifId) {

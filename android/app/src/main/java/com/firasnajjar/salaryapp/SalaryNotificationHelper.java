@@ -95,6 +95,53 @@ public final class SalaryNotificationHelper {
         return PendingIntent.getActivity(ctx, requestCode, intent, flags);
     }
 
+    public static PendingIntent createWidgetBgActionIntent(
+        Context ctx,
+        String bgAction,
+        String shiftId,
+        String tripId,
+        String value,
+        int requestCode,
+        int cancelNotifId
+    ) {
+        Intent intent = new Intent(ctx, LiveShiftWidgetProvider.class);
+        intent.setAction(LiveShiftWidgetProvider.ACTION_WIDGET_BG);
+        intent.putExtra(LiveShiftWidgetProvider.EXTRA_BG_ACTION, bgAction != null ? bgAction : "");
+        intent.putExtra(EXTRA_SHIFT_ID, shiftId != null ? shiftId : "");
+        intent.putExtra(EXTRA_TRIP_ID, tripId != null ? tripId : "");
+        intent.putExtra(LiveShiftWidgetProvider.EXTRA_BG_VALUE, value != null ? value : "");
+        if (cancelNotifId > 0) {
+            intent.putExtra(EXTRA_NOTIF_ID, cancelNotifId);
+        }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(ctx, requestCode, intent, flags);
+    }
+
+    public static PendingIntent createQuickTrainDialogIntent(
+        Context ctx,
+        String shiftId,
+        String tripId,
+        String currentTrain,
+        String tripLabel,
+        int requestCode
+    ) {
+        Intent intent = new Intent(ctx, WidgetQuickInputActivity.class);
+        intent.setAction("com.firasnajjar.salaryapp.QUICK_TRAIN_" + requestCode);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        intent.putExtra(EXTRA_SHIFT_ID, shiftId != null ? shiftId : "");
+        intent.putExtra(EXTRA_TRIP_ID, tripId != null ? tripId : "");
+        intent.putExtra(WidgetQuickInputActivity.EXTRA_CURRENT_TRAIN, currentTrain != null ? currentTrain : "");
+        intent.putExtra(WidgetQuickInputActivity.EXTRA_TRIP_LABEL, tripLabel != null ? tripLabel : "");
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(ctx, requestCode, intent, flags);
+    }
+
     public static void cancelAllPreTripNotifications(Context ctx) {
         if (ctx == null) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -139,8 +186,10 @@ public final class SalaryNotificationHelper {
         String body = sb.length() > 0 ? sb.toString() : "הסיבוב פעיל — לחץ לסיום או לעדכון מספר רכבת";
 
         PendingIntent openPi = createAppActionIntent(ctx, "open-today", shiftId, tripId, 4100);
-        PendingIntent finishPi = createAppActionIntent(ctx, "finish-trip", shiftId, tripId, 4102);
-        PendingIntent editPi = createAppActionIntent(ctx, "edit-trip", shiftId, tripId, 4103);
+        // Background finish — ends trip cleanly WITHOUT forcing the app open!
+        PendingIntent finishPi = createWidgetBgActionIntent(ctx, "bg-finish-trip", shiftId, tripId, "", 4102, 0);
+        // Floating train-number mini-dialog — quick entry without launching full app!
+        PendingIntent editPi = createQuickTrainDialogIntent(ctx, shiftId, tripId, trainNumber, route.isEmpty() ? title : route, 4103);
 
         // Delete intent: restores active-trip notification automatically if swiped away on Android 14+
         Intent restoreIntent = new Intent(ctx, TripAlarmReceiver.class);

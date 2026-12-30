@@ -25,6 +25,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
@@ -46,6 +47,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -71,6 +73,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.regex.Pattern;
 
 @CapacitorPlugin(
     name = "SalaryNative",
@@ -352,6 +355,174 @@ public class SalaryNativePlugin extends Plugin {
         });
     }
 
+    private static String prepareHtmlForA4Pdf(String rawHtml, int cssPageW) {
+        String cleaned = rawHtml
+            .replaceAll("(?is)<script[^>]*>.*?</script>", "")
+            .replaceAll("(?is)<meta\\s+[^>]*name\\s*=\\s*['\"]?viewport['\"]?[^>]*>", "");
+        String inject =
+            "<meta name=\"viewport\" content=\"width=" + cssPageW + "\">"
+            + "<style id=\"mahberet-pdf-a4-fix\">"
+            + "html,body{width:" + cssPageW + "px!important;max-width:" + cssPageW + "px!important;"
+            + "margin:0!important;padding:0!important;background:#ffffff!important;"
+            + "-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;"
+            + "-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}"
+            + ".no-print,.print-bar,.toolbar,.actions,.footer-note,button{display:none!important;}"
+            + "</style>";
+        if (Pattern.compile("(?i)<head[^>]*>").matcher(cleaned).find()) {
+            return cleaned.replaceFirst("(?i)(<head[^>]*>)", "$1" + java.util.regex.Matcher.quoteReplacement(inject));
+        }
+        return "<!doctype html><html><head><meta charset=\"utf-8\">" + inject + "</head><body>" + cleaned + "</body></html>";
+    }
+
+    private static JSONObject parseEvalJson(String raw) {
+        if (raw == null || raw.isEmpty() || "null".equals(raw)) return null;
+        try {
+            Object tok = new JSONTokener(raw).nextValue();
+            if (tok instanceof JSONObject) return (JSONObject) tok;
+            if (tok instanceof String) {
+                String inner = ((String) tok).trim();
+                if (inner.startsWith("{")) return new JSONObject(inner);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private void finalizeWebViewPdf(
+        WebView view,
+        Context ctx,
+        PluginCall call,
+        Runnable cleanup,
+        String fileName,
+        String action,
+        int pdfWidthPt,
+        int pdfHeightPt,
+        int marginPt,
+        int targetPhysW,
+        int pagePhysH,
+        int totalPhysH,
+        int numPages,
+        float drawScale
+    ) {
+        try {
+            ViewGroup.LayoutParams lp = view.getLayoutParams();
+            if (lp != null) {
+                lp.width = targetPhysW;
+                lp.height = totalPhysH;
+                view.setLayoutParams(lp);
+            }
+            if ((long) targetPhysW * (long) totalPhysH > 12_000_000L) {
+                view.setLayerType(View.LAYER_TYPE_NONE, null);
+            } else {
+                view.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            }
+            int wSpec = View.MeasureSpec.makeMeasureSpec(targetPhysW, View.MeasureSpec.EXACTLY);
+            int hSpec = View.MeasureSpec.makeMeasureSpec(totalPhysH, View.MeasureSpec.EXACTLY);
+            view.measure(wSpec, hSpec);
+            view.layout(0, 0, targetPhysW, totalPhysH);
+        } catch (Throwable ignored) {}
+
+        view.postDelayed(() -> {
+            PdfDocument pdfDoc = null;
+            try {
+                pdfDoc = new PdfDocument();
+                for (int p = 0; p < numPages; p++) {
+                    PdfDocument.PageInfo pageInfo = new PdfDocument.PageInfo.Builder(pdfWidthPt, pdfHeightPt, p + 1).create();
+                    PdfDocument.Page page = pdfDoc.startPage(pageInfo);
+                    Canvas canvas = page.getCanvas();
+                    canvas.drawColor(Color.WHITE);
+                    canvas.save();
+                    canvas.clipRect(marginPt, marginPt, pdfWidthPt - marginPt, pdfHeightPt - marginPt);
+                    canvas.translate(marginPt, marginPt);
+                    canvas.scale(drawScale, drawScale);
+                    canvas.translate(0f, -(p * (float) pagePhysH));
+                    view.draw(canvas);
+                    canvas.restore();
+                    pdfDoc.finishPage(page);
+                }
+
+                File dir = new File(ctx.getCacheDir(), "exports");
+                if (!dir.exists()) dir.mkdirs();
+                File pdfFile = new File(dir, fileName);
+                if (pdfFile.exists()) pdfFile.delete();
+
+                try (FileOutputStream fos = new FileOutputStream(pdfFile)) {
+                    pdfDoc.writeTo(fos);
+                    fos.flush();
+                }
+                pdfDoc.close();
+                pdfDoc = null;
+                cleanup.run();
+
+                boolean savedDownloads = false;
+                if ("save".equals(action) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        ContentValues values = new ContentValues();
+                        values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                        values.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
+                        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                        Uri itemUri = ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                        if (itemUri != null) {
+                            try (InputStream in = new BufferedInputStream(new FileInputStream(pdfFile));
+                                 OutputStream os = ctx.getContentResolver().openOutputStream(itemUri)) {
+                                if (os != null) {
+                                    byte[] buf = new byte[16384];
+                                    int n;
+                                    while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
+                                    os.flush();
+                                    savedDownloads = true;
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
+                Uri pdfUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", pdfFile);
+                if ("share".equals(action)) {
+                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                    sendIntent.setType("application/pdf");
+                    sendIntent.putExtra(Intent.EXTRA_STREAM, pdfUri);
+                    sendIntent.putExtra(Intent.EXTRA_SUBJECT, fileName);
+                    sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent chooser = Intent.createChooser(sendIntent, "שיתוף קובץ PDF");
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(chooser);
+                } else if ("view".equals(action)) {
+                    Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                    viewIntent.setDataAndType(pdfUri, "application/pdf");
+                    viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try {
+                        ctx.startActivity(viewIntent);
+                    } catch (Throwable noViewer) {
+                        Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                        sendIntent.setType("application/pdf");
+                        sendIntent.putExtra(Intent.EXTRA_STREAM, pdfUri);
+                        sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(sendIntent, "פתיחה / שיתוף PDF");
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(chooser);
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("filename", fileName);
+                ret.put("pages", numPages);
+                ret.put("savedToDownloads", savedDownloads);
+                call.resolve(ret);
+            } catch (Throwable err) {
+                if (pdfDoc != null) {
+                    try { pdfDoc.close(); } catch (Throwable ignored) {}
+                }
+                cleanup.run();
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName());
+                call.resolve(ret);
+            }
+        }, 220L);
+    }
+
+    @SuppressWarnings("deprecation")
     @PluginMethod
     public void exportPdfFromHtml(PluginCall call) {
         String html = call.getString("html", "");
@@ -369,16 +540,23 @@ public class SalaryNativePlugin extends Plugin {
             : "mahberet-report";
         if (baseName.isEmpty()) baseName = "mahberet-report";
         final String fileName = baseName.toLowerCase().endsWith(".pdf") ? baseName : (baseName + ".pdf");
-        final String safeHtml = html.replaceAll("(?is)<script[^>]*>.*?</script>", "");
+
+        final boolean isLandscape = Pattern
+            .compile("@page[^}]*landscape", Pattern.CASE_INSENSITIVE | Pattern.DOTALL)
+            .matcher(html)
+            .find();
+        final int pdfWidthPt = isLandscape ? 842 : 595;    // A4 points (72 DPI)
+        final int pdfHeightPt = isLandscape ? 595 : 842;
+        final int marginPt = isLandscape ? 24 : 28;        // ~8.5-10mm clean A4 margins
+        final int printableWPt = pdfWidthPt - (marginPt * 2);
+        final int printableHPt = pdfHeightPt - (marginPt * 2);
+        final int cssPageW = Math.round(printableWPt * 96f / 72f); // 719px portrait / 1059px landscape
+        final int cssPageH = Math.round(printableHPt * 96f / 72f); // 1048px portrait / 729px landscape
+        final String preparedHtml = prepareHtmlForA4Pdf(html, cssPageW);
         final Context ctx = getContext();
 
         getActivity().runOnUiThread(() -> {
             final ViewGroup root = getActivity().findViewById(android.R.id.content);
-            final int pageWidthPx = 794;   // A4 width at 96 DPI
-            final int pageHeightPx = 1123; // A4 height at 96 DPI
-            final int pdfWidthPt = 595;    // A4 width in PostScript points (72 DPI)
-            final int pdfHeightPt = 842;   // A4 height in PostScript points (72 DPI)
-
             WebView tmpWebView = null;
             try {
                 final WebView webView = new WebView(getActivity());
@@ -387,19 +565,25 @@ public class SalaryNativePlugin extends Plugin {
                 webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
                 webView.setAlpha(0f);
                 webView.setTranslationX(-10000f);
-                webView.getSettings().setJavaScriptEnabled(true);
-                webView.getSettings().setUseWideViewPort(false);
-                webView.getSettings().setLoadWithOverviewMode(false);
-                webView.getSettings().setBuiltInZoomControls(false);
+
+                WebSettings ws = webView.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setUseWideViewPort(true);
+                ws.setLoadWithOverviewMode(true);
+                ws.setSupportZoom(false);
+                ws.setBuiltInZoomControls(false);
+                ws.setTextZoom(100);
+                // 100% initial scale = 1.0 physical px per CSS px (ignores DisplayMetrics.density)
+                webView.setInitialScale(100);
 
                 if (root != null) {
-                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pageWidthPx, pageHeightPx);
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cssPageW, cssPageH);
                     root.addView(webView, lp);
                 }
-                int wSpec = View.MeasureSpec.makeMeasureSpec(pageWidthPx, View.MeasureSpec.EXACTLY);
-                int hSpec = View.MeasureSpec.makeMeasureSpec(pageHeightPx, View.MeasureSpec.EXACTLY);
+                int wSpec = View.MeasureSpec.makeMeasureSpec(cssPageW, View.MeasureSpec.EXACTLY);
+                int hSpec = View.MeasureSpec.makeMeasureSpec(cssPageH, View.MeasureSpec.EXACTLY);
                 webView.measure(wSpec, hSpec);
-                webView.layout(0, 0, pageWidthPx, pageHeightPx);
+                webView.layout(0, 0, cssPageW, cssPageH);
 
                 final Runnable cleanup = () -> {
                     try {
@@ -409,6 +593,19 @@ public class SalaryNativePlugin extends Plugin {
                         webView.destroy();
                     } catch (Throwable ignored) {}
                 };
+
+                final String measureJs =
+                    "(function(){"
+                    + "var vv=window.visualViewport?window.visualViewport.width:0;"
+                    + "var iw=window.innerWidth||0;"
+                    + "var cw=document.documentElement?document.documentElement.clientWidth:0;"
+                    + "var sw=Math.max(document.body?document.body.scrollWidth:0,document.documentElement?document.documentElement.scrollWidth:0);"
+                    + "var sh=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);"
+                    + "var b=document.body?document.body.getBoundingClientRect():null;"
+                    + "var bh=b?Math.ceil(b.bottom):sh;"
+                    + "var visW=(vv>50)?vv:((iw>50)?iw:cw);"
+                    + "return JSON.stringify({visW:visW,cw:cw,sw:sw,sh:Math.max(sh,bh),dpr:window.devicePixelRatio||1});"
+                    + "})()";
 
                 webView.setWebViewClient(new WebViewClient() {
                     private boolean started = false;
@@ -424,133 +621,90 @@ public class SalaryNativePlugin extends Plugin {
                         started = true;
                         view.postDelayed(() -> {
                             try {
-                                view.evaluateJavascript(
-                                    "(function(){return Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);})()",
-                                    val -> {
-                                        int measuredH = pageHeightPx;
-                                        try {
-                                            if (val != null) {
-                                                double d = Double.parseDouble(val.replace("\"", "").trim());
-                                                if (d > 100) measuredH = (int) Math.ceil(d) + 32;
-                                            }
-                                        } catch (Throwable ignored) {}
-                                        final int totalH = Math.max(pageHeightPx, Math.min(24000, measuredH));
+                                view.evaluateJavascript(measureJs, val -> {
+                                    try {
+                                        JSONObject m = parseEvalJson(val);
+                                        double visW = m != null ? m.optDouble("visW", cssPageW) : cssPageW;
+                                        double sw = m != null ? m.optDouble("sw", cssPageW) : cssPageW;
+                                        double sh = m != null ? m.optDouble("sh", cssPageH) : cssPageH;
 
-                                        try {
-                                            ViewGroup.LayoutParams lp2 = view.getLayoutParams();
-                                            if (lp2 != null) {
-                                                lp2.width = pageWidthPx;
-                                                lp2.height = totalH;
-                                                view.setLayoutParams(lp2);
-                                            }
-                                            int wSpec2 = View.MeasureSpec.makeMeasureSpec(pageWidthPx, View.MeasureSpec.EXACTLY);
-                                            int hSpec2 = View.MeasureSpec.makeMeasureSpec(totalH, View.MeasureSpec.EXACTLY);
-                                            view.measure(wSpec2, hSpec2);
-                                            view.layout(0, 0, pageWidthPx, totalH);
-                                        } catch (Throwable ignored) {}
+                                        int actualViewPhysW = view.getWidth() > 0 ? view.getWidth() : cssPageW;
+                                        float measuredRatio = (visW > 50.0)
+                                            ? (float) (actualViewPhysW / visW)
+                                            : 1.0f;
+                                        final float pxPerCssPx = Math.max(0.5f, Math.min(6.0f, measuredRatio));
 
-                                        view.postDelayed(() -> {
-                                            PdfDocument pdfDoc = null;
-                                            try {
-                                                pdfDoc = new PdfDocument();
-                                                int numPages = Math.max(1, (int) Math.ceil(totalH / (double) pageHeightPx));
-                                                float scale = (float) pdfWidthPt / (float) pageWidthPx;
+                                        final float contentCssW = (float) Math.max(
+                                            cssPageW,
+                                            Math.min(Math.round(cssPageW * 1.25f), Math.ceil(sw))
+                                        );
+                                        final int targetPhysW = Math.max(cssPageW, Math.round(contentCssW * pxPerCssPx));
 
-                                                for (int p = 0; p < numPages; p++) {
-                                                    PdfDocument.PageInfo pageInfo = new PdfDocument.PageInfo.Builder(pdfWidthPt, pdfHeightPt, p + 1).create();
-                                                    PdfDocument.Page page = pdfDoc.startPage(pageInfo);
-                                                    Canvas canvas = page.getCanvas();
-                                                    canvas.drawColor(Color.WHITE);
-                                                    canvas.save();
-                                                    canvas.scale(scale, scale);
-                                                    canvas.translate(0f, -(p * (float) pageHeightPx));
-                                                    view.draw(canvas);
-                                                    canvas.restore();
-                                                    pdfDoc.finishPage(page);
+                                        final Runnable proceedWithHeight = new Runnable() {
+                                            private void finishWithCssHeight(double finalSh) {
+                                                float pageCssH = contentCssW * ((float) printableHPt / (float) printableWPt);
+                                                float totalCssH = Math.max(pageCssH, (float) Math.ceil(finalSh));
+                                                int numPages;
+                                                float drawScale;
+                                                if (totalCssH <= pageCssH * 1.05f) {
+                                                    // Slightly over 1 page (<=5%) -> fit cleanly on 1 A4 page
+                                                    numPages = 1;
+                                                    drawScale = Math.min(
+                                                        (float) printableWPt / (float) targetPhysW,
+                                                        (float) printableHPt / (totalCssH * pxPerCssPx)
+                                                    );
+                                                } else {
+                                                    numPages = Math.max(1, Math.min(25, (int) Math.ceil((totalCssH - 8f) / pageCssH)));
+                                                    drawScale = (float) printableWPt / (float) targetPhysW;
                                                 }
+                                                int pagePhysH = Math.max(1, Math.round(pageCssH * pxPerCssPx));
+                                                int totalPhysH = Math.max(
+                                                    pagePhysH,
+                                                    Math.min(24000, Math.round((totalCssH + 16f) * pxPerCssPx))
+                                                );
+                                                finalizeWebViewPdf(
+                                                    view, ctx, call, cleanup, fileName, action,
+                                                    pdfWidthPt, pdfHeightPt, marginPt,
+                                                    targetPhysW, pagePhysH, totalPhysH, numPages, drawScale
+                                                );
+                                            }
 
-                                                File dir = new File(ctx.getCacheDir(), "exports");
-                                                if (!dir.exists()) dir.mkdirs();
-                                                File pdfFile = new File(dir, fileName);
-                                                if (pdfFile.exists()) pdfFile.delete();
-
-                                                try (FileOutputStream fos = new FileOutputStream(pdfFile)) {
-                                                    pdfDoc.writeTo(fos);
-                                                    fos.flush();
-                                                }
-                                                pdfDoc.close();
-                                                pdfDoc = null;
-                                                cleanup.run();
-
-                                                boolean savedDownloads = false;
-                                                if ("save".equals(action) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                            @Override
+                                            public void run() {
+                                                if (targetPhysW > cssPageW + 16) {
+                                                    // WebView kept density zoom -> widen physical viewport so CSS lays out at full A4 width
+                                                    int wideH = Math.max(cssPageH, Math.round(cssPageH * pxPerCssPx));
                                                     try {
-                                                        ContentValues values = new ContentValues();
-                                                        values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
-                                                        values.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
-                                                        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                                                        Uri itemUri = ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                                                        if (itemUri != null) {
-                                                            try (InputStream in = new BufferedInputStream(new FileInputStream(pdfFile));
-                                                                 OutputStream os = ctx.getContentResolver().openOutputStream(itemUri)) {
-                                                                if (os != null) {
-                                                                    byte[] buf = new byte[16384];
-                                                                    int n;
-                                                                    while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
-                                                                    os.flush();
-                                                                    savedDownloads = true;
-                                                                }
-                                                            }
+                                                        ViewGroup.LayoutParams lp2 = view.getLayoutParams();
+                                                        if (lp2 != null) {
+                                                            lp2.width = targetPhysW;
+                                                            lp2.height = wideH;
+                                                            view.setLayoutParams(lp2);
                                                         }
+                                                        int w2 = View.MeasureSpec.makeMeasureSpec(targetPhysW, View.MeasureSpec.EXACTLY);
+                                                        int h2 = View.MeasureSpec.makeMeasureSpec(wideH, View.MeasureSpec.EXACTLY);
+                                                        view.measure(w2, h2);
+                                                        view.layout(0, 0, targetPhysW, wideH);
                                                     } catch (Throwable ignored) {}
+                                                    view.postDelayed(() -> view.evaluateJavascript(measureJs, val2 -> {
+                                                        JSONObject m2 = parseEvalJson(val2);
+                                                        double sh2 = m2 != null ? m2.optDouble("sh", sh) : sh;
+                                                        finishWithCssHeight(sh2);
+                                                    }), 220L);
+                                                } else {
+                                                    finishWithCssHeight(sh);
                                                 }
-
-                                                Uri pdfUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", pdfFile);
-                                                if ("share".equals(action)) {
-                                                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
-                                                    sendIntent.setType("application/pdf");
-                                                    sendIntent.putExtra(Intent.EXTRA_STREAM, pdfUri);
-                                                    sendIntent.putExtra(Intent.EXTRA_SUBJECT, fileName);
-                                                    sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                                    Intent chooser = Intent.createChooser(sendIntent, "שיתוף קובץ PDF");
-                                                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                                    ctx.startActivity(chooser);
-                                                } else if ("view".equals(action)) {
-                                                    Intent viewIntent = new Intent(Intent.ACTION_VIEW);
-                                                    viewIntent.setDataAndType(pdfUri, "application/pdf");
-                                                    viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                                                    try {
-                                                        ctx.startActivity(viewIntent);
-                                                    } catch (Throwable noViewer) {
-                                                        Intent sendIntent = new Intent(Intent.ACTION_SEND);
-                                                        sendIntent.setType("application/pdf");
-                                                        sendIntent.putExtra(Intent.EXTRA_STREAM, pdfUri);
-                                                        sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                                        Intent chooser = Intent.createChooser(sendIntent, "פתיחה / שיתוף PDF");
-                                                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                                        ctx.startActivity(chooser);
-                                                    }
-                                                }
-
-                                                JSObject ret = new JSObject();
-                                                ret.put("ok", true);
-                                                ret.put("filename", fileName);
-                                                ret.put("pages", numPages);
-                                                ret.put("savedToDownloads", savedDownloads);
-                                                call.resolve(ret);
-                                            } catch (Throwable err) {
-                                                if (pdfDoc != null) {
-                                                    try { pdfDoc.close(); } catch (Throwable ignored) {}
-                                                }
-                                                cleanup.run();
-                                                JSObject ret = new JSObject();
-                                                ret.put("ok", false);
-                                                ret.put("error", err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName());
-                                                call.resolve(ret);
                                             }
-                                        }, 200L);
+                                        };
+                                        proceedWithHeight.run();
+                                    } catch (Throwable err) {
+                                        cleanup.run();
+                                        JSObject ret = new JSObject();
+                                        ret.put("ok", false);
+                                        ret.put("error", err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName());
+                                        call.resolve(ret);
                                     }
-                                );
+                                });
                             } catch (Throwable err) {
                                 cleanup.run();
                                 JSObject ret = new JSObject();
@@ -558,11 +712,11 @@ public class SalaryNativePlugin extends Plugin {
                                 ret.put("error", err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName());
                                 call.resolve(ret);
                             }
-                        }, 300L);
+                        }, 280L);
                     }
                 });
 
-                webView.loadDataWithBaseURL("https://localhost/", safeHtml, "text/html", "UTF-8", null);
+                webView.loadDataWithBaseURL("https://localhost/", preparedHtml, "text/html", "UTF-8", null);
             } catch (Throwable e) {
                 if (tmpWebView != null) {
                     try {

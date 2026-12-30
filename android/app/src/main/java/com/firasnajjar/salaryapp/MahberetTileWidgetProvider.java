@@ -153,12 +153,15 @@ public class MahberetTileWidgetProvider extends AppWidgetProvider {
                 }
                 String rb = active.optString("rb", "");
                 String end = active.optString("plannedEnd", "");
-                String mid = (!rb.isEmpty() && !end.isEmpty()) ? (rb + " · עד " + end) : (!rb.isEmpty() ? rb : (!end.isEmpty() ? ("עד " + end) : ""));
+                String mid = (!rb.isEmpty() && !end.isEmpty())
+                    ? (SalaryNotificationHelper.ltr(rb) + " · עד " + SalaryNotificationHelper.ltr(end))
+                    : (!rb.isEmpty() ? SalaryNotificationHelper.ltr(rb) : (!end.isEmpty() ? ("עד " + SalaryNotificationHelper.ltr(end)) : ""));
                 if (!mid.isEmpty()) {
                     views.setTextViewText(R.id.tileMidLine, mid);
                     views.setViewVisibility(R.id.tileMidLine, View.VISIBLE);
                 }
-                views.setTextViewText(R.id.tileFooter, active.optString("route", "סיבוב בתנועה"));
+                String shortR = SalaryNotificationHelper.shortRoute(active.optString("route", ""));
+                views.setTextViewText(R.id.tileFooter, !shortR.isEmpty() ? shortR : "סיבוב בתנועה");
             } else if (next != null) {
                 views.setTextViewText(R.id.tileLabel, "הנסיעה הבאה");
                 String pStart = next.optString("plannedStart", "");
@@ -170,15 +173,18 @@ public class MahberetTileWidgetProvider extends AppWidgetProvider {
                     views.setViewVisibility(R.id.tileBigValue, View.GONE);
                     views.setViewVisibility(R.id.tileBigChrono, View.VISIBLE);
                 } else {
-                    views.setTextViewText(R.id.tileBigValue, !pStart.isEmpty() ? pStart : "מוכן");
+                    views.setTextViewText(R.id.tileBigValue, !pStart.isEmpty() ? SalaryNotificationHelper.ltr(pStart) : "מוכן");
                 }
                 String rb = next.optString("rb", "");
-                String mid = (!rb.isEmpty() && !pStart.isEmpty()) ? (rb + " · " + pStart) : (!rb.isEmpty() ? rb : pStart);
+                String mid = (!rb.isEmpty() && !pStart.isEmpty())
+                    ? (SalaryNotificationHelper.ltr(rb) + " · " + SalaryNotificationHelper.ltr(pStart))
+                    : (!rb.isEmpty() ? SalaryNotificationHelper.ltr(rb) : SalaryNotificationHelper.ltr(pStart));
                 if (!mid.isEmpty()) {
                     views.setTextViewText(R.id.tileMidLine, mid);
                     views.setViewVisibility(R.id.tileMidLine, View.VISIBLE);
                 }
-                views.setTextViewText(R.id.tileFooter, next.optString("route", "סיבוב מתוכנן"));
+                String shortR = SalaryNotificationHelper.shortRoute(next.optString("route", ""));
+                views.setTextViewText(R.id.tileFooter, !shortR.isEmpty() ? shortR : "סיבוב מתוכנן");
             } else {
                 views.setTextViewText(R.id.tileLabel, "הנסיעה הבאה");
                 views.setTextViewText(R.id.tileBigValue, "—");

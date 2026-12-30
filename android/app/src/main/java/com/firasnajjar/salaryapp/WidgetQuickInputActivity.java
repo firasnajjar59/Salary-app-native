@@ -62,9 +62,9 @@ public class WidgetQuickInputActivity extends AppCompatActivity {
         container.addView(trainLbl);
 
         final EditText trainInput = new EditText(this);
-        trainInput.setHint("למשל 2045");
+        trainInput.setHint("למשל 39-43");
         trainInput.setSingleLine(true);
-        trainInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_NORMAL);
+        trainInput.setInputType(InputType.TYPE_CLASS_PHONE);
         trainInput.setImeOptions(EditorInfo.IME_ACTION_NEXT);
         trainInput.setGravity(Gravity.CENTER_HORIZONTAL);
         trainInput.setTextSize(18f);

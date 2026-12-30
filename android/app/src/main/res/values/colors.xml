@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Light mode Widget & Custom Notification palette -->
-    <color name="widget_bg_fill">#FFFFFF</color>
+    <!-- Light mode Widget & Custom Notification palette (Material You tonal) -->
+    <color name="widget_bg_fill">#F5F8FD</color>
     <color name="widget_bg_stroke">#E2E8F0</color>
     <color name="widget_text_primary">#0F172A</color>
-    <color name="widget_text_secondary">#475569</color>
-    <color name="widget_icon_tint">#0F172A</color>
+    <color name="widget_text_secondary">#64748B</color>
+    <color name="widget_icon_tint">#1E3A8A</color>
     <color name="widget_chrono_text">#15803D</color>
     <color name="widget_badge_idle_bg">#E2E8F0</color>
     <color name="widget_badge_idle_text">#334155</color>
-    <color name="widget_btn_sec_bg">#F1F5F9</color>
+    <color name="widget_btn_sec_bg">#E6EEF9</color>
     <color name="widget_btn_sec_stroke">#CBD5E1</color>
     <color name="widget_btn_sec_text">#0F172A</color>
+    <color name="widget_pill_bg">#E0E9F8</color>
+    <color name="widget_pill_text">#1E3A8A</color>
 
     <!-- Material You 2x2 Summary Tile Widget (Light) -->
     <color name="tile_salary_bg">#EEF2FF</color>

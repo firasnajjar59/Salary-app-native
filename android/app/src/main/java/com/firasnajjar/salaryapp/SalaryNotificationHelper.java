@@ -34,6 +34,48 @@ public final class SalaryNotificationHelper {
 
     private SalaryNotificationHelper() {}
 
+    /**
+     * Shortens verbose Jerusalem Light Rail station names for instant glanceability on widgets & notifications.
+     */
+    public static String shortStation(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        s = s.replace("בית החולים הדסה עין כרם", "הדסה");
+        s = s.replace("בית החולים הדסה", "הדסה");
+        s = s.replace("בי״ח הדסה", "הדסה");
+        s = s.replace("הדסה עין כרם", "הדסה");
+        s = s.replace("נווה יעקב צפון", "נווה יעקב");
+        s = s.replace("גבעת המיבתר", "ג. המבתר");
+        s = s.replace("גבעת המבתר", "ג. המבתר");
+        s = s.replace("דיפו נווה יעקב", "דיפו נווה");
+        s = s.replace("הר הרצל", "הר הרצל");
+        return s;
+    }
+
+    public static String shortRoute(String route) {
+        if (route == null) return "";
+        String r = route.trim();
+        if (r.isEmpty()) return "";
+        String[] parts = r.split("\\s*←\\s*");
+        if (parts.length == 2) {
+            return shortStation(parts[0]) + " ← " + shortStation(parts[1]);
+        }
+        return shortStation(r);
+    }
+
+    public static String ltr(String s) {
+        if (s == null || s.isEmpty()) return "";
+        return "\u2066" + s + "\u2069";
+    }
+
+    public static String ltrTimeRange(String a, String b) {
+        if ((a == null || a.isEmpty()) && (b == null || b.isEmpty())) return "";
+        if (a == null || a.isEmpty()) return ltr(b);
+        if (b == null || b.isEmpty()) return ltr(a);
+        return "\u2066" + a + "–" + b + "\u2069";
+    }
+
     public static void ensureChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -153,9 +195,9 @@ public final class SalaryNotificationHelper {
     }
 
     /**
-     * Native Material You + Android 16 Live Update notification for an active shift:
-     * - During an active trip: live count-up chronometer + progress bar + [⏹ סיום סיבוב] [🚆 רכבת / RB] [📝 דוח]
-     * - During a break before next trip: live countdown chronometer + next trip details + [▶ התחל סיבוב] [🚆 רכבת / RB]
+     * Clean, glanceable Material You + Android 16 Live Update notification.
+     * Concise typography (shortened station names, LTR-isolated time ranges, crisp short button labels)
+     * so nothing wraps awkwardly or truncates on Pixel lock screen & notification shade.
      */
     public static Notification buildActiveTripNotification(Context ctx, JSONObject state) {
         ensureChannels(ctx);
@@ -167,12 +209,16 @@ public final class SalaryNotificationHelper {
         JSONObject active = state.optJSONObject("activeTrip");
         JSONObject next = state.optJSONObject("nextTrip");
 
-        String subText = "משמרת פעילה";
-        if (!shiftLabel.isEmpty()) {
-            subText = "משמרת פעילה · " + shiftLabel;
+        // Compact subText: "DD65 · 3/5" instead of long verbose string
+        String ddShort = shiftLabel.contains("·") ? shiftLabel.substring(0, shiftLabel.indexOf("·")).trim() : shiftLabel;
+        StringBuilder sub = new StringBuilder();
+        if (!ddShort.isEmpty()) sub.append(ddShort);
+        if (total > 0) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append(ltr(completed + "/" + total));
         }
+        String subText = sub.length() > 0 ? sub.toString() : "משמרת פעילה";
 
-        // Delete intent restores ongoing live notification automatically if dismissed on Android 14+
         Intent restoreIntent = new Intent(ctx, TripAlarmReceiver.class);
         restoreIntent.setAction(TripAlarmReceiver.ACTION_RESTORE_ACTIVE_TRIP);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -196,7 +242,6 @@ public final class SalaryNotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);
 
-        // Request Android 16 Live Updates promotion (works gracefully on API 36+, safely ignored on older Android)
         Bundle liveExtras = new Bundle();
         liveExtras.putBoolean("android.requestPromotedOngoing", true);
         String shortChip = "משמרת";
@@ -208,41 +253,44 @@ public final class SalaryNotificationHelper {
             boolean isEmpty = active.optBoolean("isEmpty", false);
             String startTime = active.optString("startTime", "");
             String plannedEnd = active.optString("plannedEnd", "");
-            String route = active.optString("route", "");
+            String route = shortRoute(active.optString("route", ""));
             String rb = active.optString("rb", "");
             String trainNumber = active.optString("trainNumber", "");
             long startEpochMs = active.optLong("startEpochMs", now);
             long plannedEndEpochMs = active.optLong("plannedEndEpochMs", 0L);
 
+            // Clean, punchy title — Android displays live chronometer right beside it!
             String title = !route.isEmpty()
-                ? ((isEmpty ? "נסיעה ריקה · " : "● סיבוב פעיל · ") + route)
-                : (isEmpty ? "● נסיעה ריקה" : "● סיבוב פעיל");
+                ? (isEmpty ? ("ריקה · " + route) : route)
+                : (isEmpty ? "נסיעה ריקה" : "סיבוב פעיל");
 
+            // Line 1: Scannable key facts only (time range · RB · train)
             StringBuilder line1 = new StringBuilder();
-            if (!startTime.isEmpty()) line1.append("התחיל ").append(startTime);
-            if (!plannedEnd.isEmpty()) {
-                if (line1.length() > 0) line1.append(" · ");
-                line1.append("עד ").append(plannedEnd);
-            }
+            String range = ltrTimeRange(startTime, plannedEnd);
+            if (!range.isEmpty()) line1.append(range);
             if (!rb.isEmpty()) {
                 if (line1.length() > 0) line1.append(" · ");
-                line1.append(rb);
+                line1.append(ltr(rb));
             }
             if (!trainNumber.isEmpty()) {
                 if (line1.length() > 0) line1.append(" · ");
-                line1.append("רכבת ").append(trainNumber);
+                line1.append("🚆 ").append(ltr(trainNumber));
             }
-            String compactBody = line1.length() > 0 ? line1.toString() : "סיבוב פעיל במחברת";
+            String compactBody = line1.length() > 0 ? line1.toString() : "סיבוב פעיל";
 
+            // Line 2 (only if next trip exists): ultra-concise
             StringBuilder bigBody = new StringBuilder(compactBody);
             if (next != null) {
                 String nStart = next.optString("plannedStart", "");
                 String nRb = next.optString("rb", "");
-                String nRoute = next.optString("route", "");
-                bigBody.append("\nהנסיעה הבאה: ");
-                if (!nStart.isEmpty()) bigBody.append(nStart);
-                if (!nRb.isEmpty()) bigBody.append(" · ").append(nRb);
-                if (!nRoute.isEmpty()) bigBody.append(" · ").append(nRoute);
+                if (!nStart.isEmpty() || !nRb.isEmpty()) {
+                    bigBody.append("\nהבא: ");
+                    if (!nStart.isEmpty()) bigBody.append(ltr(nStart));
+                    if (!nRb.isEmpty()) {
+                        if (!nStart.isEmpty()) bigBody.append(" · ");
+                        bigBody.append(ltr(nRb));
+                    }
+                }
             }
 
             builder.setContentTitle(title)
@@ -266,8 +314,9 @@ public final class SalaryNotificationHelper {
             PendingIntent trainPi = createQuickTrainDialogIntent(ctx, shiftId, tripId, trainNumber, rb, title, 4103);
             PendingIntent reportPi = createAppActionIntent(ctx, "open-report", shiftId, tripId, 4104);
 
-            String trainLabel = !trainNumber.isEmpty() ? ("🚆 " + trainNumber) : "🚆 רכבת / RB";
-            builder.addAction(0, "⏹ סיום סיבוב", finishPi)
+            // Short, crisp button labels that NEVER truncate on 3-button layout!
+            String trainLabel = !trainNumber.isEmpty() ? ("🚆 " + ltr(trainNumber)) : "🚆 רכבת/RB";
+            builder.addAction(0, "⏹ סיום", finishPi)
                 .addAction(0, trainLabel, trainPi)
                 .addAction(0, "📝 דוח", reportPi);
 
@@ -275,27 +324,35 @@ public final class SalaryNotificationHelper {
             String tripId = next.optString("id", "");
             String plannedStart = next.optString("plannedStart", "");
             String plannedEnd = next.optString("plannedEnd", "");
-            String route = next.optString("route", "");
-            String startPoint = next.optString("startPoint", "");
+            String route = shortRoute(next.optString("route", ""));
+            String startPoint = shortStation(next.optString("startPoint", ""));
             String rb = next.optString("rb", "");
             String trainNumber = next.optString("trainNumber", "");
             long nextStartMs = next.optLong("plannedStartEpochMs", 0L);
 
-            String title = !startPoint.isEmpty() ? ("הפסקה ב" + startPoint) : "הפסקה במשמרת";
-            StringBuilder line = new StringBuilder("הנסיעה הבאה: ");
-            if (!plannedStart.isEmpty()) line.append(plannedStart);
-            if (!plannedEnd.isEmpty()) line.append("–").append(plannedEnd);
-            if (!rb.isEmpty()) line.append(" · ").append(rb);
-            if (!trainNumber.isEmpty()) line.append(" · רכבת ").append(trainNumber);
-            String compactBody = line.toString();
+            // Clean, punchy title — Android puts live countdown right beside it!
+            String title = !startPoint.isEmpty() ? ("הפסקה · " + startPoint) : "הפסקה";
 
-            StringBuilder bigBody = new StringBuilder(compactBody);
-            if (!route.isEmpty()) bigBody.append("\n").append(route);
-            if (total > 0) bigBody.append(" · בוצעו ").append(completed).append(" מתוך ").append(total);
+            // Line 1: Next departure time · RB · Train (clean LTR!)
+            StringBuilder line1 = new StringBuilder();
+            String range = ltrTimeRange(plannedStart, plannedEnd);
+            if (!range.isEmpty()) line1.append(range);
+            if (!rb.isEmpty()) {
+                if (line1.length() > 0) line1.append(" · ");
+                line1.append(ltr(rb));
+            }
+            if (!trainNumber.isEmpty()) {
+                if (line1.length() > 0) line1.append(" · ");
+                line1.append("🚆 ").append(ltr(trainNumber));
+            }
+            String compactBody = line1.length() > 0 ? line1.toString() : "מוכן לסיבוב הבא";
+
+            // Line 2: Short route only
+            String bigBody = !route.isEmpty() ? (compactBody + "\n" + route) : compactBody;
 
             builder.setContentTitle(title)
                 .setContentText(compactBody)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(bigBody.toString()));
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(bigBody));
 
             if (nextStartMs > now) {
                 builder.setShowWhen(true)
@@ -310,15 +367,15 @@ public final class SalaryNotificationHelper {
                 builder.setProgress(total, Math.min(total, completed), false);
             }
 
-            shortChip = !plannedStart.isEmpty() ? ("הבא " + plannedStart) : "הפסקה";
+            shortChip = !plannedStart.isEmpty() ? plannedStart : "הפסקה";
 
             PendingIntent startPi = createWidgetBgActionIntent(ctx, "bg-start-trip", shiftId, tripId, "", 4105, 0);
             PendingIntent trainPi = createQuickTrainDialogIntent(
                 ctx, shiftId, tripId, trainNumber, rb, !route.isEmpty() ? route : title, 4106
             );
 
-            String trainLabel = !trainNumber.isEmpty() ? ("🚆 " + trainNumber) : "🚆 רכבת / RB";
-            builder.addAction(0, "▶ הפעלת סיבוב", startPi)
+            String trainLabel = !trainNumber.isEmpty() ? ("🚆 " + ltr(trainNumber)) : "🚆 רכבת/RB";
+            builder.addAction(0, "▶ התחל סיבוב", startPi)
                 .addAction(0, trainLabel, trainPi);
         }
 
@@ -328,7 +385,6 @@ public final class SalaryNotificationHelper {
         builder.addExtras(liveExtras);
 
         Notification notif = builder.build();
-        // Best-effort Android 16 shortCriticalText reflection if running on API 36+
         try {
             if (Build.VERSION.SDK_INT >= 36 && notif.extras != null) {
                 notif.extras.putBoolean("android.requestPromotedOngoing", true);

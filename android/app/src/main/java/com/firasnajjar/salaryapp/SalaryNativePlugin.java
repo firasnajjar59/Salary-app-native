@@ -76,6 +76,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 @CapacitorPlugin(
@@ -84,11 +86,19 @@ import java.util.regex.Pattern;
         @Permission(
             alias = "notifications",
             strings = { Manifest.permission.POST_NOTIFICATIONS }
+        ),
+        @Permission(
+            alias = "calendar",
+            strings = {
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR
+            }
         )
     }
 )
 public class SalaryNativePlugin extends Plugin {
     private static volatile SalaryNativePlugin activeInstance;
+    private static final ExecutorService CALENDAR_EXECUTOR = Executors.newSingleThreadExecutor();
     private WebView activePrintWebView;
 
     private static final String GOOGLE_ANDROID_CLIENT_ID =
@@ -108,8 +118,10 @@ public class SalaryNativePlugin extends Plugin {
         "manifest.json",
         "privacy.html",
         "css/app.css",
+        "css/m3-expressive.css",
         "js/app.js",
         "js/native-bridge.js",
+        "js/calendar-sync.js",
         "js/roster-import.js",
         "js/company-compare.js",
         "js/dispatcher-import.js",
@@ -1918,5 +1930,140 @@ public class SalaryNativePlugin extends Plugin {
         ret.put("text", pending.optString("text", ""));
         ret.put("sender", pending.optString("sender", ""));
         call.resolve(ret);
+    }
+
+    // ==================== Direct Android Calendar Sync ====================
+
+    @PluginMethod
+    public void calendarStatus(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("supported", true);
+        ret.put("granted", CalendarSyncHelper.hasCalendarPermissions(getContext()));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void calendarRequestPermission(PluginCall call) {
+        if (CalendarSyncHelper.hasCalendarPermissions(getContext())) {
+            JSObject ret = new JSObject();
+            ret.put("supported", true);
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("calendar", call, "calendarPermCallback");
+    }
+
+    @PermissionCallback
+    private void calendarPermCallback(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("supported", true);
+        ret.put("granted", CalendarSyncHelper.hasCalendarPermissions(getContext()));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void calendarListCalendars(PluginCall call) {
+        final Context appCtx = getContext().getApplicationContext();
+        CALENDAR_EXECUTOR.execute(() -> {
+            try {
+                if (!CalendarSyncHelper.hasCalendarPermissions(appCtx)) {
+                    JSObject ret = new JSObject();
+                    ret.put("ok", false);
+                    ret.put("granted", false);
+                    ret.put("calendars", new JSArray());
+                    call.resolve(ret);
+                    return;
+                }
+                JSONArray list = CalendarSyncHelper.listWritableCalendars(appCtx);
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("granted", true);
+                ret.put("calendars", new JSArray(list.toString()));
+                call.resolve(ret);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", e.getMessage() != null ? e.getMessage() : "calendar_list_failed");
+                ret.put("calendars", new JSArray());
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void calendarSyncEvents(PluginCall call) {
+        final Context appCtx = getContext().getApplicationContext();
+        final String calIdStr = call.getString("calendarId", "");
+        final JSArray jsEvents = call.getArray("events");
+        final boolean pruneMissing = Boolean.TRUE.equals(call.getBoolean("pruneMissing", true));
+        final boolean forceUpdate = Boolean.TRUE.equals(call.getBoolean("forceUpdate", false));
+
+        long parsedCalId = 0L;
+        try {
+            parsedCalId = Long.parseLong(calIdStr != null ? calIdStr.trim() : "");
+        } catch (Exception ignored) {}
+        final long calendarId = parsedCalId;
+        final String eventsJson = jsEvents != null ? jsEvents.toString() : "[]";
+
+        CALENDAR_EXECUTOR.execute(() -> {
+            try {
+                JSONArray eventsArr = new JSONArray(eventsJson);
+                JSONObject res = CalendarSyncHelper.syncEvents(
+                    appCtx,
+                    calendarId,
+                    eventsArr,
+                    pruneMissing,
+                    forceUpdate
+                );
+                call.resolve(new JSObject(res.toString()));
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", e.getMessage() != null ? e.getMessage() : "calendar_sync_failed");
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void calendarClearAll(PluginCall call) {
+        final Context appCtx = getContext().getApplicationContext();
+        final String calIdStr = call.getString("calendarId", "");
+        long parsedCalId = 0L;
+        try {
+            parsedCalId = Long.parseLong(calIdStr != null ? calIdStr.trim() : "");
+        } catch (Exception ignored) {}
+        final long calendarId = parsedCalId;
+
+        CALENDAR_EXECUTOR.execute(() -> {
+            try {
+                JSONObject res = CalendarSyncHelper.clearAllEvents(appCtx, calendarId);
+                call.resolve(new JSObject(res.toString()));
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", e.getMessage() != null ? e.getMessage() : "calendar_clear_failed");
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void calendarForgetMapping(PluginCall call) {
+        final Context appCtx = getContext().getApplicationContext();
+        final String calIdStr = call.getString("calendarId", "");
+        long parsedCalId = 0L;
+        try {
+            parsedCalId = Long.parseLong(calIdStr != null ? calIdStr.trim() : "");
+        } catch (Exception ignored) {}
+        final long calendarId = parsedCalId;
+
+        CALENDAR_EXECUTOR.execute(() -> {
+            CalendarSyncHelper.forgetCalendarMap(appCtx, calendarId);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        });
     }
 }

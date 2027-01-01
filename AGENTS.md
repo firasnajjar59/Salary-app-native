@@ -2,9 +2,10 @@
 
 מעטפת Capacitor 6 + Java סביב ה-PWA. **ה-UI, הנתונים וחישוב השכר נמצאים ב-`Salary-app`**; אין לשכפל אותם כאן.
 
-**כל push ל-`main` בונה ומפרסם APK** ל-Release `latest-android`, והמשתמשים מתבקשים להתקין אותו.
+**push ל-`main` בונה ומפרסם APK** ל-Release `latest-android`, והמשתמשים מתבקשים להתקין אותו. מדולג רק כשכל הקבצים שהשתנו הם תיעוד (`*.md`, `docs/`), בדיקות או `.github/`.
 
-**כרגע זה נכון גם לתיעוד בלבד**, בניגוד לכלל שבהמשך. עד שה-workflow יתוקן (באישור): לא ממזגים ל-`main` שינוי תיעוד, הוראות או בדיקות.
+- מפרסמים רק מ-`main`, עם `web_ref` שהוא `main`. כל הרצה אחרת בונה APK לבדיקה (artifact) בלבד.
+- אין להריץ `build-android` מענף או tag אחר, ואין Re-run להרצות ישנות: קובץ ה-workflow שלהם עלול לפרסם (`docs/SECURITY-TASKS.md`).
 
 ## מפה (`android/app/src/main/java/com/firasnajjar/salaryapp/`)
 | קובץ | אחריות |
@@ -17,7 +18,7 @@
 | `CalendarSyncHelper` | סנכרון יומן |
 | `MainActivity` | שיתוף, פעולות, עלייה |
 
-`scripts/sync-web.mjs` מעתיק את ה-PWA ל-`www/` (תוצר; לא עורכים). CI: `.github/workflows/build-android.yml`.
+`scripts/sync-web.mjs` מעתיק את ה-PWA ל-`www/` (תוצר; לא עורכים). CI: `build-android.yml` (פרסום), `verify-android.yml` (בניית debug על PR).
 
 ## החוזה עם ה-PWA (`js/native-bridge.js`)
 שמות מתודות ואירועים, שדות ה-snapshot וההתראות, וסוגי הפעולות מהווידג'ט. משתמשים מחזיקים APK ישן עם קוד web חדש (OTA) ולהפך, ולכן:
@@ -35,7 +36,7 @@
 - ווידג'טים, התראות, הרשאות, OTA ו-APK נבדקים ידנית במכשיר פיזי; בדיווח מציינים אם זה לא נעשה.
 
 ## תיעוד נוסף
-`README.md` · `docs/DECISIONS.md` (טרם נוצר) · ב-`Salary-app`: `AGENTS.md`
+`README.md` · `docs/SECURITY-TASKS.md` · `docs/DECISIONS.md` (טרם נוצר) · ב-`Salary-app`: `AGENTS.md`
 
 ## כללים משותפים (זהים בשני המאגרים)
 
@@ -98,6 +99,8 @@
 
 ### דיווח בסוף משימה
 מה ולמה · קבצים · בדיקות ותוצאות · מה לא נבדק ולמה · סיכונים ופתוחים · השפעה על המאגר השני · מצב Branch/PR · החלטות שממתינות לאישור.
+
+**תמיד:** דוח סיום מוצג בעברית, בתוך בלוק Markdown אחד שאפשר להעתיק במלואו.
 
 ### סדר עדיפויות
 AGENTS.md → GitHub Actions → הרחבת בדיקות → מניעת אובדן נתונים → אבטחה → באגים → ניקוי קוד → כפילויות → פיצול מודולרי → ביצועים → ביקורת מלאה של הנייטיבי.

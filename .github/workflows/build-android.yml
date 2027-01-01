@@ -3,6 +3,16 @@ name: Build Android APK
 on:
   push:
     branches: [ main ]
+    # Publishing is skipped only when EVERY changed file matches this list.
+    # Anything not listed (app code, Gradle, scripts, dependencies) still publishes.
+    # To publish after a change to this workflow alone, run it manually.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'tests/**'
+      - 'android/app/src/test/**'
+      - 'android/app/src/androidTest/**'
+      - '.github/**'
   workflow_dispatch:
     inputs:
       web_ref:

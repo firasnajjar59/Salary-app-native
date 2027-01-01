@@ -3,6 +3,16 @@ name: Build Android APK
 on:
   push:
     branches: [ main ]
+    # Publishing is skipped only when EVERY changed file matches this list.
+    # Anything not listed (app code, Gradle, scripts, dependencies) still publishes.
+    # To publish after a change to this workflow alone, run it manually.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'tests/**'
+      - 'android/app/src/test/**'
+      - 'android/app/src/androidTest/**'
+      - '.github/**'
   workflow_dispatch:
     inputs:
       web_ref:
@@ -102,6 +112,10 @@ jobs:
           ls -lh dist/
           cat dist/android-release.json
 
+      - name: Note test-only build
+        if: github.ref != 'refs/heads/main' || (inputs.web_ref != '' && inputs.web_ref != 'main')
+        run: echo "::notice::Test build only - not published to users. Download the APK from this run's artifacts."
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -110,7 +124,12 @@ jobs:
             dist/Mahberet-Android.apk
             dist/android-release.json
 
+      # Users get updates from this release, so it is published only when both
+      # the wrapper and the bundled web source come from main. Any other run
+      # still builds a signed APK and uploads it as a run artifact, for testing.
+      # (On push, inputs.web_ref is empty.)
       - name: Publish latest APK release
+        if: github.ref == 'refs/heads/main' && (inputs.web_ref == '' || inputs.web_ref == 'main')
         env:
           GH_TOKEN: ${{ github.token }}
           VER_NAME: ${{ steps.ver.outputs.version_name }}
